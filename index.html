@@ -1,0 +1,1460 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radio Dashboard</title>
+<style>
+:root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px "Segoe UI",sans-serif}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}h1{font-size:clamp(2.2rem,6vw,4rem);letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.25rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5;cursor:wait}.tabs{margin:24px 0}.tabs button[aria-pressed=true]{background:#233b43;border-color:var(--accent)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:19px;background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:#ffb19f}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}footer{padding-top:18px}
+#messenger{display:none;grid-template-columns:minmax(190px,280px) minmax(0,1fr);gap:14px}.threads{display:grid;align-content:start;gap:8px;max-height:520px;overflow:auto}.threads button{text-align:left;overflow-wrap:anywhere}.threads button[aria-pressed=true]{border-color:var(--accent);background:#233b43}.thread-group{color:var(--muted);margin:.6rem 0 0}.chat{min-width:0;display:grid;grid-template-rows:auto minmax(210px,1fr) auto;min-height:420px}.bubbles{display:flex;flex-direction:column;align-items:flex-start;gap:12px;overflow:auto;max-height:55vh;padding:8px 2px 16px}.bubble{background:#243543;padding:10px 13px;border-radius:12px 12px 12px 3px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.out{align-self:flex-end;background:#244638;border-radius:12px 12px 3px 12px}.bubble small{display:block;margin-top:5px}.compose{display:flex;gap:8px;align-items:end}.compose label{flex:1;margin:0}.compose textarea{font:inherit;color:inherit;background:#101b24;border:1px solid var(--line);border-radius:8px;padding:9px;resize:vertical;min-width:0}.chat-tools{margin-bottom:12px}.chat-tools label{display:flex;align-items:center;gap:4px}@media(max-width:650px){#messenger{grid-template-columns:1fr}.threads{max-height:190px}}
+dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#263744;color:#edf6fc;font-variant-numeric:tabular-nums}dd .good{background:#20563e;color:#e0fff0}dd .warning{background:#624a12;color:#fff0b8}dd .bad{background:#682b2a;color:#ffe0da}.snapshot{grid-column:1/-1;color:var(--muted);margin:0}
+.channel-thread{display:grid;gap:4px;min-width:0}
+.channel-thread>button.error{justify-self:end;padding:5px 8px;font-size:.875rem;line-height:1.25}
+.channel-choice{min-width:0}
+.channel-choice>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot-label{flex-shrink:0}
+.channel-choice{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.slot-label{font-size:.875rem;color:var(--muted);white-space:nowrap}.empty-slots{margin-top:12px}.slot-list{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0;padding:0;list-style:none}.slot-list button,.slot-list .reserved-slot{padding:4px 8px;border:1px solid var(--line);border-radius:5px;font-size:.875rem}.slot-list .reserved-slot{display:inline-block;color:var(--muted)}.empty-slots p{margin:6px 0 0}
+.public-channel-list{display:grid;gap:8px;max-height:260px;overflow:auto;list-style:none;padding:0;margin:8px 0}.public-channel-result{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.public-channel-result strong,.public-channel-result small{display:block;overflow-wrap:anywhere}.public-channel-result button{padding:5px 8px;flex-shrink:0}.public-channel-status{margin:6px 0}.public-channel-sources a{color:var(--accent)}
+.radio-tools[hidden],.radio-tools button[hidden]{display:none}.radio-tools label{display:flex;align-items:center;gap:6px}.switch-radio{display:flex;align-items:center;gap:8px}.switch-radio small.online{color:var(--accent)}
+#operator[hidden]{display:none}#operator{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:start}main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-direction:column;gap:10px;min-width:0}.operator-panel h2{margin:0}.operator-toolbar{justify-content:space-between;align-items:flex-start}.operator-status{color:var(--muted);font-size:.875rem}.operator-panel label{margin:0}.operator-panel select{width:100%;min-width:0}.operator-panel .bubbles{height:clamp(220px,45vh,530px);max-height:none;background:#101b24;padding:12px;border:1px solid var(--line);border-radius:8px}.operator-panel .compose textarea{width:100%}.operator-panel .compose button{flex-shrink:0}.operator-actions{gap:6px}.operator-actions button{padding:5px 9px;font-size:.875rem}.operator-feedback{min-height:1.3em;margin:0;font-size:.875rem}.operator-older{align-self:start;padding:4px 9px;font-size:.875rem}.operator-older[hidden],.operator-actions button[hidden]{display:none}
+#operatorMode[aria-pressed="true"]{background:#233b43;border-color:var(--accent)}
+.radio-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin-top:12px}
+.radio-field{min-width:0;max-width:100%}.radio-field label{display:block;margin:0 0 6px}
+.radio-picker-row{display:flex;align-items:center;gap:8px;min-width:0}
+.radio-picker-row select{min-width:0;max-width:min(19rem,100%)}.radio-picker-row button{flex-shrink:0;white-space:nowrap}
+.radio-toolbar .radio-tools:not([hidden]){display:contents}
+.radio-toolbar button,.radio-toolbar select,.radio-toolbar .radio-tools label{min-height:44px}
+.radio-toolbar .radio-tools label{margin:0}
+.radio-form-panel{margin-top:12px}.radio-form-panel[hidden]{display:none}
+.radio-form-panel .row{align-items:flex-end}.radio-form-panel label{margin:0}
+</style>
+<main>
+<header><div><div class="muted" id="protocol"></div><h1 id="node">Radio Dashboard</h1><div class="muted">Mesh radio dashboard</div></div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button></div></header>
+<div class="radio-toolbar">
+  <div class="radio-field">
+    <label for="radioPicker">Radio</label>
+    <div class="radio-picker-row">
+      <select id="radioPicker" disabled><option>No radios saved</option></select>
+      <button id="addRadio" type="button" aria-expanded="false" aria-controls="radioFormPanel">Add radio</button>
+    </div>
+  </div>
+<div class="row radio-tools" id="radioTools" hidden>
+  <button type="button" class="switch-radio" id="switchRadio" hidden><span id="switchRadioName"></span><small id="switchRadioStatus"></small></button>
+  <label><input type="checkbox" id="keepRadiosRefreshed"><span id="keepRadiosLabel">Keep both radios refreshed</span></label>
+  <label><input type="checkbox" id="receiveFromBoth"><span id="receiveFromBothLabel">Receive from both radios</span></label>
+</div>
+<button id="operatorMode" type="button" disabled aria-pressed="false" aria-controls="operator">Operator Mode</button>
+</div>
+<section id="radioFormPanel" class="card radio-form-panel" aria-label="Add radio" hidden>
+<form class="row" id="radioForm">
+<label>Label<input id="radioLabel" required maxlength="40" placeholder="Desk radio"></label>
+<label>Firmware<select id="radioProtocol"><option value="meshcore">MeshCore</option><option value="meshtastic">Meshtastic</option></select></label>
+<label>Connection<select id="radioTransport"><option value="ble">Bluetooth</option><option value="usb">USB serial</option></select></label>
+<label>MAC address or COM port<input id="radioAddress" required placeholder="00:11:22:33:44:55 or COM4"></label>
+<button id="discoverRadios" type="button">Find radios</button>
+<label>Detected devices<select id="foundRadios"><option value="">Scan for devices</option></select></label>
+<button type="submit">Save radio</button>
+</form>
+</section>
+<nav class="tabs" aria-label="Dashboard sections" id="tabs"></nav>
+<div id="notice" role="status"></div>
+<section id="overview" class="grid"></section>
+<section id="controls" class="grid" hidden style="display:none"><div class="card"><h2 id="section"></h2><label>Command<select id="command"></select></label><form id="form"><div id="fields"></div><button class="primary" id="run">Run command</button></form></div><div class="card"><h2>Radio response</h2><pre id="response" aria-live="polite">Choose a command to read or change the radio.</pre></div></section>
+<section id="messenger" aria-label="Messages">
+  <aside class="card">
+    <h2>Conversations</h2>
+    <div class="row chat-tools"><button id="syncChannels">Import channels and contacts</button><button id="syncInbox">Import inbox</button><label><input id="listen" type="checkbox"> Receive while open</label></div>
+        <label for="channelSearch">Search saved channels</label>
+    <input id="channelSearch" type="search" placeholder="Channel name" style="width:100%">
+    <details id="publicChannels"><summary>Find public channels</summary>
+      <label>Search public channels<input id="publicChannelQuery" type="search" placeholder="Channel name or place"></label>
+      <label>Country<select id="publicChannelCountry"></select></label>
+      <p id="publicChannelStatus" class="public-channel-status muted" role="status"></p>
+      <ul id="publicChannelResults" class="public-channel-list" aria-label="Public channel search results"></ul>
+      <button id="morePublicChannels" type="button" hidden>Show more</button>
+      <p class="public-channel-sources"><small id="publicChannelHelp"></small> <a id="publicChannelSource" target="_blank" rel="noopener noreferrer"></a></p>
+    </details>
+    <details id="channelAdd"><summary>Add a channel</summary>
+      <form id="addChannelForm">
+        <label>Channel slot<select id="newChannelSlot"><option value="">First empty slot</option></select></label>
+        <label>Channel name<input id="newChannelName" placeholder="#channel or private name" required></label>
+        <label>Shared key<input id="newChannelKey" type="password" autocomplete="off" placeholder="32 hexadecimal characters"></label>
+        <div class="row" id="channelKeyTools">
+          <button id="generateChannelKey" type="button">Generate key</button>
+          <button id="showChannelKey" type="button" aria-controls="newChannelKey" aria-pressed="false">Show key</button>
+        </div>
+        <p class="muted" id="channelAddHelp"></p>
+        <button id="saveChannel" type="submit">Add to radio</button>
+      </form>
+    </details>
+    <div id="threads" class="threads">
+      <button id="removeChannel" type="button" class="error" hidden>Remove channel</button>
+    </div>
+    <section class="empty-slots" aria-label="Empty channel slots">
+      <p class="thread-group">Empty slots</p>
+      <ul id="emptySlotList" class="slot-list"></ul>
+      <p id="emptySlotStatus" class="muted"></p>
+    </section>
+  </aside>
+  <div class="card chat">
+    <h2 id="chatTitle">Select a conversation</h2>
+    <div class="bubbles" id="bubbles" role="log"></div>
+    <form class="compose" id="compose"><label>Message<textarea id="draft" rows="2" required></textarea></label><button class="primary" id="send" disabled>Send</button></form>
+  </div>
+</section>
+<section id="operator" aria-label="Operator Mode" hidden></section>
+<footer><details><summary>Local API for scripts and AI tools</summary><p>Read the command list at <code>GET /api/catalog</code>. Run a command with <code>POST /api/action</code> and a JSON body such as <code>{"action":"get_bat","args":{}}</code>. Commands that send, change, or consume data require <code>"confirm":true</code>.</p></details></footer>
+</main>
+<script id="publicChannelData" type="application/json">
+{"generated_at":"2026-11-28T17:14:51Z","countries":{"ar":[["#meteoaradbot","Meteoaradbot"]],"at":[["#122","122"],["#alerts","Kanal für Alarmierungen"],["#at-ktn","Etablierter Hashtag-Kanal für Kärnten im österreichischen MeshCore-Netz"],["#at-ktn-bot","Eigener Bot-Kanal für Kärnten (Wetter, Warnungen, SOTA, Relais per Funkbefehl)"],["#austria","Landesweiter Kanal für ganz Österreich"],["#bot","Kanal für automatisierte Systeme/Bots"],["#coffee","Kanal für lockeren Austausch abseits der Regionen"],["#english","Internationaler, englischsprachiger Kanal"],["#ftk","Ftk"],["#gatewayverbund-noe","Gatewayverbund Noe"],["#inn-salzach","Kanal für die Grenzregion Innviertel/Salzburg"],["#kf","MeshCore-Kanal Kärnten, live mitlesbar via meshfeed unter mesh.kaernten-funkt.at"],["#medo","Medo"],["#noe","Regionaler Kanal für Niederösterreich"],["#oeradio","Kanal des Vereins OERadio, seit 31.08.2026 live im Discord mitlesbar (Kärnten)"],["#ping","Kanal für Tests, u.a. automatisierte Ping-Bots"],["#sfws","Sfws"],["#smc-test","Smc Test"],["#test","Testkanal"],["#testis","Testis"],["#time","Time"],["#vienna","Regionaler Kanal für Wien"],["#w","W"],["#wetter-simmering","Wetterkanal, Region \"at-w\" (Simmering, Wien)"]],"au":[["#act","State-wide coordination (au-act)."],["#alert","Automatic situation alerts such as fires."],["#atlas","Atlas-related channel (MeshSydney)."],["#bathurst","Bathurst & Central West conversation and coordination (au-nsw-bhs)."],["#beefmesh","Beef Mesh node-status bot channel (au-nsw-syd)."],["#bendigo","Bendigo"],["#canberra","Canberra conversation and coordination (au-act)."],["#centralcoast","Central Coast conversation and coordination (au-nsw-syd)."],["#emergency","Emergency communications only"],["#farsouthcoast","Far South Coast conversation and coordination."],["#fnsw","Fire-NeWS; fire-related channel (MeshSydney)."],["#ham","Amateur radio community chat (MeshSydney)."],["#hume","Albury & Wodonga conversation and coordination (au-hume)."],["#humebot","Humebot"],["#illawarra","Illawarra & Wollongong conversation and coordination (au-nsw-wol)."],["#jokes","Mostly poor dad jokes channel"],["#macarthur","Macarthur conversation and coordination (au-nsw-syd)."],["#manion","Manion"],["#market","Marketplace for selling MeshCore related items"],["#midnorthcoast","Mid-North Coast conversation and coordination."],["#mncbot","Mncbot"],["#mshbot","General mesh bot channel (MeshSydney)."],["#mtest","Mtest"],["#nepean","Nepean conversation and coordination (au-nsw-syd)."],["#newcastle","Newcastle & Hunter conversation and coordination (au-nsw-ntl)."],["#nowra","Nowra and Shoalhaven conversation and coordination (au-nsw-noa)."],["#nrl","Rugby League (NRL) discussion (MeshSydney)."],["#nsw","State-wide coordination (au-nsw)."],["#ping","Ping/pong signal tests, reports hop count to sender"],["#quotes","Motivational quotes and other famous sayings"],["#recs","Recommendations channel (MeshSydney)."],["#riverina","Wagga Wagga & Riverina conversation and coordination (au-hume)."],["#rolojnr","RoloJnr bot channel: help, ping, test, path, wx, time, signal, AI queries (au-nsw-syd)."],["#scorpion","Scorpion"],["#secret","Secret channel, contents undisclosed by wiki authors"],["#sports","Sports discussion (MeshSydney)."],["#sydney","Sydney metro conversation and coordination (au-nsw-syd)."],["#sydwx","Sydwx"],["#test","Connection testing. Bots may auto-reply to test, ping, or path (au-nsw or IATA)."],["#tpformybunghole","Tpformybunghole"],["#weather","Weather bot channel: 'wx \u003clocation>' or 'wx' (MeshSydney)."],["#wolbot","Wollongong bot channel (au-nsw-wol)."]],"be":[["#73sbe","Initiative of radio amateur friends group 73s.be"],["#antwerpen","antwerpen"],["#b-stby","Test channel of noodcommunicatie.be (Belgian emergency comms group)"],["#befr","Befr"],["#belgique","Belgique"],["#belgium-mesh","Belgian MeshCore public channel, per MeshCore Europe community directory"],["#bemesh","bemesh"],["#brugge","brugge"],["#brussels","Brussels regional channel (English name), live on Belgian MQTT analyzer"],["#bruxelles","Brussels regional channel (French name), live on Belgian MQTT analyzer"],["#dirage","dirage"],["#gent","gent"],["#hamradio","For radio amateurs, incl. users from the Netherlands"],["#hsg","hsg"],["#kortrijk","kortrijk"],["#liege","Liège regional channel, live on EU MeshCore analyzer"],["#limburg","Belgian province of Limburg regional channel"],["#namur","Canal public croise en Wallonie (Namur)"],["#nerdland","General channel for nerds on Belgian MeshCore"],["#oostende","City channel for Ostend/Oostende"],["#ostbelgien","German-speaking Community of Belgium (Ostbelgien) channel"],["#radio-actief","For all RRY members of the Belgian MeshCore network (radio-actief.be)"],["#radionoodnet","Radionoodnet"],["#test","Testkanaal, veroorzaakt veel onnodig verkeer (vooral NL testbots)"],["#vlaanderen","Flanders (Vlaanderen) regional channel, live on EU MeshCore analyzer"],["#wallonie","Wallonia regional channel, live on EU MeshCore analyzer"]],"bg":[["#bdars","Bdars"],["#blagoevgrad","Blagoevgrad"],["#bot","Avtomatizirani otgovori (komandi)"],["#bulgaria","Kanal za Bulgaria"],["#craiova-bot","Craiova bot funktsionalnost"],["#dx","Kanal za dalechni vrazki i testove"],["#emergency","Samo za izvanredni situatsii"],["#goldcoast","Goldcoast"],["#hacktheplanet","Inzhenerni diskusii"],["#hamradio","Radio lyubitelski diskusii"],["#harta","Harta"],["#la-o-vorba","La O Vorba"],["#lzham","Kanal za balgarski radio lyubiteli"],["#plovdiv","Kanal za gr. Plovdiv"],["#plovdivbot","Plovdiv-specific bot kanal"],["#romania","Kanal za Rumania"],["#serbia","Kanal za Sarbia"],["#sofia","Kanal za gr. Sofia"],["#test","test"],["#vratsa","Kanal za gr. Vratsa"]],"br":[["#rmc","Canal da Região Metropolitana de Campinas"],["#saopaulo","Canal da cidade de São Paulo"],["#sorocaba","Canal da cidade de Sorocaba"]],"ca":[["#420","Cannabis discussion channel (CascadiaMesh)."],["#abdl","ABDL community chat and discussion (CascadiaMesh)."],["#airdrie","AlbertaMesh.ca Calgary/Airdrie community RX channel"],["#albertamesh","AlbertaMesh.ca province-wide community RX channel"],["#astrophotography","Astrophotography discussion (CascadiaMesh)."],["#atheist","Atheist, agnostic and secular discussion (CascadiaMesh)."],["#bc","British Columbia province-wide chat (CascadiaMesh)."],["#birding","Bird watching chat (CascadiaMesh)."],["#bitcoin","Bitcoin and cryptocurrency discussion (CascadiaMesh)."],["#boating","Boating, sailing, cruising discussion (CascadiaMesh)."],["#books","Book discussion channel (CascadiaMesh)."],["#calgary","AlbertaMesh.ca Calgary community RX channel"],["#camping","Outdoor camping life discussion (CascadiaMesh)."],["#canucks","Vancouver Canucks NHL hockey discussion (CascadiaMesh)."],["#cars","Car discussion and chat (CascadiaMesh)."],["#cascadia","Cascadia bioregion and self-determination discussion."],["#cats","Cat facts, stories, and feline-related conversation (CascadiaMesh)."],["#chat","AlbertaMesh.ca (Calgary) general chat RX channel"],["#climbing","Climbing hills and mountains discussion (CascadiaMesh)."],["#corecomms","AlbertaMesh.ca (Calgary) RX channel"],["#cruising","Alternative-lifestyle 'cruising' discussion (CascadiaMesh)."],["#dev","Mesh developer chat for the Cascadia region."],["#dogs","Dog facts, stories, and canine conversation (CascadiaMesh)."],["#drama","Channel for disputes, petty grievances, and arguments (CascadiaMesh)."],["#drones","Flying drones discussion (CascadiaMesh)."],["#dwebyvr","Local channel populated by the DWebYVR / Fraser Lowland mesh community."],["#edm","Electronic music discussion (CascadiaMesh)."],["#emcomm","Discussion about emergency communications (CascadiaMesh)."],["#emergency","AlbertaMesh.ca (Calgary) emergency RX channel"],["#events","Local and regional gatherings and events (CascadiaMesh)."],["#f1","Formula One racing discussion (CascadiaMesh)."],["#fifa2026","FIFA World Cup 2026 discussion (CascadiaMesh)."],["#food","Food and dining discussion (CascadiaMesh)."],["#furry","Furry community chat (CascadiaMesh)."],["#gaming","Video games, RPGs, board games (CascadiaMesh)."],["#gardening","Gardening discussion, from flowers to urban gardening (CascadiaMesh)."],["#gmrsradio","GMRS radio discussion (CascadiaMesh)."],["#guns","Firearms and gun safety discussion (CascadiaMesh)."],["#hamradio","AlbertaMesh.ca (Calgary) amateur radio RX channel"],["#hiking","Hiking and trail discussion (CascadiaMesh)."],["#insomnia","Late-night 'can't sleep' conversation (CascadiaMesh)."],["#jokes","AlbertaMesh.ca (Calgary) jokes RX channel"],["#law","Legal advice/discussion channel (CascadiaMesh)."],["#mesh","General mesh networking topics, node setup, and troubleshooting."],["#meshcore","General MeshCore discussion (CascadiaMesh)."],["#meshcorealberta","AlbertaMesh.ca province-wide community RX channel"],["#meshmonitoring","AlbertaMesh.ca (Calgary) monitoring-related RX channel"],["#meshpotamia","Higher-level discussion of MeshCore's technical and social challenges."],["#metalmusic","Metal, Djent, Metalcore music discussion (CascadiaMesh)."],["#movies","Movie discussion channel (CascadiaMesh)."],["#multibyte","Channel for testing multi-byte path hash mode (CascadiaMesh)."],["#music","Music discussion and chat (CascadiaMesh)."],["#naked","Nudist community chat (CascadiaMesh)."],["#news","BC Headlines from KamBot (CascadiaMesh)."],["#pnw","Pacific Northwest discussion (CascadiaMesh, spans US/Canada)."],["#pokemon","Pokemon discussion channel (CascadiaMesh)."],["#raves","Underground rave, club and EDM festival discussion (CascadiaMesh)."],["#rugby","Rugby discussion (CascadiaMesh)."],["#running","Running and jogging discussion (CascadiaMesh)."],["#salishmesh","Primary hashtag channel for the Salish Mesh network, Fraser Lowland / SW British Columbia."],["#sar","Search and Rescue coordination channel (CascadiaMesh)."],["#sos","AlbertaMesh.ca (Calgary) emergency/SOS RX channel"],["#southisland","Greater Victoria, BC (CascadiaMesh)."],["#sports","AlbertaMesh.ca (Calgary) sports RX channel"],["#test","AlbertaMesh.ca (Calgary) development/testing RX channel"],["#testing","AlbertaMesh.ca (Calgary) development/testing RX channel"],["#transit","Transit information bot channel (CascadiaMesh)."],["#vancouver","Vancouver, BC area chat (CascadiaMesh)."],["#vanisle","Vancouver Island, BC regional chat (CascadiaMesh)."],["#victoria","Victoria, BC chat (CascadiaMesh)."],["#wadamesh","Discussion about the standalone T-Deck firmware from WaDaMesh.com."],["#wardriving","AlbertaMesh.ca (Calgary) wardriving RX channel"],["#weather","AlbertaMesh.ca (Calgary) weather RX channel"],["#whitecaps","Vancouver Whitecaps MLS soccer chat (CascadiaMesh)."],["#wx","AlbertaMesh.ca (Calgary) weather RX channel"],["#yegwx","YEGMesh (Edmonton): automatic weather updates, advisories and severe weather alerts"],["#yyc","Calgary/Airdrie MeshCore (AlbertaMesh.ca): Calgary community RX channel"],["#yyc-weather","AlbertaMesh.ca (Calgary) weather RX channel"],["#zspace","Local channel populated by the DWebYVR / Fraser Lowland mesh community."]],"ch":[["#apero-raclette","Apero Raclette"],["#aurora-alert","Aurora notifications and location sharing"],["#basel","Basel Stadt and Basel Land region"],["#bern","Bern region"],["#blackout","Blackout information and notification in case of power outages"],["#ch-gr-imboden","Ch Gr Imboden"],["#chtest","Main testing channel for Switzerland"],["#flachwitze","Funny channel for sharing jokes"],["#hamradio","Main MeshCore Channel for HAM Radio Operators"],["#hard-software","MeshCore related hardware and software discussion as well as troubleshooting"],["#mome","Mome"],["#neuchatel","Neuchatel"],["#qrv","Channel for licensed amateur radio operators to coordinate and log contacts (QSOs)"],["#schweiz","Schweiz"],["#schweiz-deutsch","Schweiz Deutsch"],["#seeland","Channel used in the city of Biel/Bienne and everything close by and around it."],["#suisse","French-speaking Switzerland region"],["#svizzera","Italian-speaking Switzerland region"],["#switzerland","An open channel where everybody is welcome to chat"],["#wallis","Wallis canton region"],["#wiesental","Wiesental"],["#zuerich","Zürich canton and city"]],"cz":[["#aussig","Usti nad Labem and surrounding area"],["#beskydy","Beskydy mountains and area"],["#bitcoin","Bitcoin discussion"],["#brno","Brno and surrounding area"],["#budejce","Ceske Budejovice and area"],["#chat","General conversation"],["#chess","Correspondence chess opponent search using web client"],["#cs","International mesh connection via Slovakia, text only"],["#czech","Testing channel for EU Narrow preset"],["#done","Done"],["#eldorado","Nachod area"],["#emergency","ONLY for emergency situations and threat reports"],["#english","Refuge/chat channel for non-Czech speakers"],["#freebeer","Social/recreational channel"],["#gorolia","Trinec area"],["#hamradio","Amateur radio enthusiasts"],["#hradeckralove","Hradec Kralove region"],["#jizak","Local topics and meetups, Prague south district (Jizni Mesto) area"],["#jokes","Humor channel"],["#linuxdays","Linuxdays"],["#lysa","Lysa nad Labem residents"],["#meshcore","Coordination for MeshCore in Czech Republic"],["#mladaboleslav","Mlada Boleslav and area"],["#mu-praha","Regional emergency channel for Prague and area, testing phase"],["#newbies","For novices where experienced users can advise, primarily for official firmware"],["#olomouc","Olomouc region"],["#openalt","Openalt"],["#ostrava","Ostrava and surrounding area"],["#plzen","Plzen area"],["#praha","Prague and surrounding area"],["#regiony","Regiony"],["#reticulum","Reticulum project discussion"],["#sports","Sports fans"],["#sudety","Sudety mountain region"],["#tech","Hardware/software discussions"],["#teplotaveskleniku","Informal/lifestyle channel"],["#test","AI/bot testing with commands like 'ping'"],["#test-cs","Test Cs"],["#vut","Vut"],["#zdravice","Greetings channel"],["#zlin","Zlin region"],["#zpovednice","Confessions channel"]],"de":[["#22889","22889"],["#4321","4321"],["#650","650"],["#78","78"],["#88400biberach","88400biberach"],["#88471laupheim","88471laupheim"],["#aachen","Aachen"],["#afgn","Afgn"],["#afu-cb","Afu Cb"],["#allgaeu","Allgaeu region"],["#allgaue","Allgäu"],["#altes-land","Altes Land"],["#amateurfunkoberschwaben","Amateurfunkoberschwaben"],["#ankuendigungen","Announcements"],["#arle","Arle"],["#augsburg","Augsburg"],["#aurora","Northern lights sightings"],["#backnang","Backnang"],["#bastelbude","Kanal für Bastelprojekte"],["#bbxdwd","Warnungen vom Deutschen Wetterdienst (Region Berlin)"],["#bensheim","Bensheim"],["#bergischesland","Bergisches Land region (east of Cologne)"],["#bergstrasse","South Hesse Bergstrasse area"],["#berlin","Berlin"],["#berlin-sw","Berlin Sw"],["#berlinbrandenburg","Berlin/Brandenburg"],["#berlinmesh","Koordinationskanal der Berlin Chaos Mesh Community"],["#bern","Bern region"],["#bienen","Beekeeping/honey production"],["#bing","Bing"],["#bitcoin","Bitcoin discussion and information"],["#bnf-rnk-ma-hd","Bnf Rnk Ma Hd"],["#bochum","Bochum/Herne area"],["#bodo","Bodo"],["#boeblingen","Boeblingen district"],["#bonn","Regionaler Kanal für Bonn"],["#bot","Bot services in some regions"],["#brandenburg","Brandenburg"],["#bremesh","Local Bremen channel"],["#bsmesh","Braunschweig/Wolfsburg region"],["#buehl","Buehl"],["#buerstadt","Bürstadt, Hessen – Lokaler MeshCore-Kanal"],["#burgdorf","Burgdorf"],["#bw","Baden-Württemberg (statewide)"],["#bw-kn","Konstanz district (experimental)"],["#bz12","Bz12"],["#cb-funk","Cb Funk"],["#cc","Cc"],["#celle","Celle"],["#chtest","Main MeshCore testing channel"],["#cmdd","Critical Mass Dresden cycling community"],["#criticalmass","Cycling activism coordination"],["#cve","Cve"],["#dachau","Dachau"],["#darmstadt","Darmstadt and southern Hesse"],["#db0lnr","Db0lnr"],["#dd-companion","Companion device support"],["#dd-meshcon","Physical meetup coordination"],["#dd-ping","Local ping channel for experiments"],["#dd-repeater","Repeater/configuration support"],["#dd-roomserver","Room Server support"],["#de","de"],["#de-bb-bar","Barnim district"],["#de-bb-cb","Cottbus"],["#de-bb-ee","Elbe-Elster district"],["#de-bb-ffo","Frankfurt (Oder)"],["#de-bb-hvl","Havelland district"],["#de-bb-lds","Dahme-Spreewald district"],["#de-bb-los","Oder-Spree district"],["#de-bb-mol","Maerkisch Oderland district"],["#de-bb-ohv","Oberhavel district"],["#de-bb-opr","Ostprignitz-Ruppin district"],["#de-bb-osl","Oberspreewald-Lausitz district"],["#de-bb-pm","Potsdam Mittelmark district"],["#de-bb-pr","Prignitz district"],["#de-bb-spn","Spree-Neisse district"],["#de-bb-tf","Teltow-Flaeming district"],["#de-bb-um","Uckermark district"],["#de-bw-sbh","De Bw Sbh"],["#de-dk","De Dk"],["#de-he","De He"],["#de-hh-bergedorf","De Hh Bergedorf"],["#de-mitte","Region um Jena, wird dort nicht mehr weiter repeatet"],["#de-nw-nina-pott","Automatisierte amtliche Warnmeldungen (NINA/MoWaS BBK) für Essen, Mülheim, Oberhausen, Duisburg, Dortmund, Velbert, Kreis Mettmann"],["#de-ost","Region um Jena, wird dort nicht mehr weiter repeatet"],["#de-sn-dd","Region/scope experiments"],["#de-sn-leipzig","De Sn Leipzig"],["#de-sn-mei","Meissen region experiments"],["#de-sn-pir","Pirna region experiments"],["#de-th","Region Thüringen, auf Repeatern im Raum Jena konfiguriert"],["#de-th-j","Default-Region & Scope für Jena"],["#de-th-shk","Region Saale-Holzland-Kreis, auf Repeatern im Raum Jena konfiguriert"],["#deister","Deister"],["#denog","Denog"],["#detmold","Detmold"],["#deutsch","Deutsch"],["#deutschland","deutschland"],["#df0uk","University amateur radio group at KIT"],["#dl","dl"],["#dl-mitte","Central Germany region"],["#dme","dme"],["#dresden","Dresden community"],["#drg","Donnersberg Relay Group"],["#drk","German Red Cross members"],["#duisburg","duisburg"],["#durlach","Karlsruhe district"],["#eic","Eic"],["#eifel","Eifel region"],["#einrich","Einrich"],["#eisenach","Eisenach"],["#el","El"],["#elevenchars","Elevenchars"],["#emergency","Not recommended"],["#erfurt","Erfurt"],["#ergolding","Ergolding, Landshut district"],["#ergoldsbach","Ergoldsbach, Landshut district"],["#erlangen","Erlangen"],["#erz","Erz"],["#essen","Essen (Ruhr)"],["#ettlingen","City in Karlsruhe district"],["#f19","F19"],["#fachsimpelei","Fachsimpelei"],["#falkensee","Falkensee"],["#feuerwehr","Fire service interest group"],["#ffdd","Freifunk Dresden community networks"],["#ffnw","Freifunk Nordwest"],["#fichtelgebirge","Sparse mesh coverage"],["#flohmarkt-hannover","Flohmarkt Hannover"],["#forchheim","Forchheim"],["#fragdenbot","Fragdenbot"],["#franken","Franconia region"],["#frankfurt","Frankfurt"],["#freiburg","Freiburg im Breisgau region"],["#freifunk","Open community wireless networks"],["#friesland","Friesland district"],["#fuerth","Fuerth"],["#gangbang","Gangbang"],["#gera","Gera"],["#germany","germany"],["#giessen","Giessen"],["#gotha","Gotha"],["#grafschaft-mesh","Grafschaft Mesh"],["#groetzingen","Karlsruhe district"],["#h33","DARC local group H33 Salzgitter Lebenstedt"],["#hamradio","Amateur radio"],["#hannover","Hanover area"],["#hansemesh","Hamburg Hansemesh MeshCore group discussion"],["#hansl","Hansl"],["#harzundumland","Harzundumland"],["#hbn","Hildburghausen district"],["#hda","Hda"],["#heidemesh","Lueneburger Heide regiont"],["#helmstedt","Helmstedt district"],["#herku","Herku"],["#herne","Herne"],["#hessen-mesh","Hessen Mesh"],["#hessen-test","Hessen Test"],["#hildesheim","Hildesheim, öffentlich"],["#ideenwerft","Ideenwerft"],["#igel","Igel"],["#infra-alert-karlsruhe","Automatisierte Statusnachrichten bei Infrastrukturstörungen im Raum Karlsruhe"],["#ingolstadt","Ingolstadt"],["#itkm","Itkm"],["#jena","Jena"],["#jo51rv","Jo51rv"],["#jockgrim","Jockgrim"],["#jokes","Humor sharing"],["#ka-pf","Karlsruhe and Pforzheim regions"],["#karlsruhe","Stadt- und Landkreis Karlsruhe, angrenzende Gemeinden"],["#kats","Disaster protection coordination"],["#kiel","Region Kiel"],["#klaus","Klaus"],["#kleve","Kleve"],["#koblenz","Koblenz"],["#koeln","koeln"],["#konfiguration","Repeater/companion configuration"],["#kreuzfahrt","Kreuzfahrt-Anläufe in Deutschland"],["#landau","Landau"],["#landkreis-harburg","Harburg district"],["#landshut","Landshut city and district"],["#laupheim","Laupheim"],["#lausitzerseenland","Lausitzerseenland"],["#leipzig","Leipzig"],["#lej","Leipzig"],["#lemgo","Lemgo"],["#leverkusen","leverkusen"],["#lippb","Lippb"],["#lippstadt","Lippstadt"],["#lk-stade","Stade district"],["#lkgr","Görlitz city and district"],["#lkgr-info","Lkgr Info"],["#lksoe","Lksoe"],["#lohmar","lohmar"],["#lsl-bot","Lsl Bot"],["#lu-alert","Lu Alert"],["#luban","Luban"],["#lulu","Lulu"],["#magdeburg","Magdeburg"],["#makerspace","3D printing, laser cutting, CNC"],["#marktplatz","Marktplatz"],["#mc-radar","Kanal zur Ausbreitungsmessung; Observer tragen Empfang auf mc-radar.woodwar.com ein"],["#mc-treffen","Kanal für lokale Koordination/Treffen (Berlin)"],["#mctechtalk","Mctechtalk"],["#me-test","Me Test"],["#meow","meow"],["#mesh-briefing","Mesh Briefing"],["#meshcore","Information about MeshCore"],["#meshcore-pohlheim","Meshcore Pohlheim"],["#meshcorenetz","MeshCoreNetz.de community"],["#meshoe","meshoe"],["#mhl","Muehlhausen"],["#mittelfranken","Mittelfranken"],["#mkk","Main-Kinzig-Kreis"],["#mosel","Moselle valley (Trier area)"],["#motorrad","Motorrad"],["#mox","Mox"],["#msemesh","Msemesh"],["#mt1","Mt1"],["#muelheim","Muelheim an der Ruhr"],["#muenchen","Munich city and district"],["#muenster","muenster"],["#munich","Munich"],["#nahe","Nahe"],["#nerd-flohmarkt","Kanal für Kleinanzeigen/Flohmarkt unter Bastlern"],["#news","Nachrichten von butenunbinnen.de"],["#nfn-wx","Nfn Wx"],["#ni","Niedersachsen"],["#nib","Nib"],["#niedersachsen","Lower Saxony"],["#nordharz","Grossraum Hannover, Braunschweig, Helmstedt, Halberstadt, Magdeburg"],["#nrw","North Rhine-Westphalia"],["#nuernberg","Nuremberg"],["#oal","Oal"],["#oberbayern","Upper Bavaria"],["#oberfranken","Upper Franconia"],["#oberhessen","Upper Hesse region"],["#oberschwaben","Oberschwaben"],["#odenwald","Odenwald"],["#ostfriesland","alles was zu Ostfriesland gehört"],["#ov-t12","DARC OV T12 Sonthofen-Oberallgäu"],["#packetradio","Packetradio"],["#pamina","South Palatinate/Baden/Alsace area"],["#passau","Passau"],["#pforzheim","Pforzheim and Enz district"],["#ping","Ping/pong tests with bot responses"],["#ping-mitte","Ping Mitte"],["#ploen","Ploen"],["#pota","Parks on the Air amateur radio"],["#potsdam","Potsdam"],["#q17-bliesgau","DARC OV Q17 Bliesgau"],["#radebeul","Radebeul"],["#rastatt","Rastatt"],["#region-muc","European Metropolitan Region Munich"],["#rennsteigmesh","Global Rennsteig trail channel"],["#repeater-admin-ka","Repeater Admin Ka"],["#reutlingen","Reutlingen region"],["#rfdxmesh","RFDX Mesh"],["#rhein-main","Frankfurt/Rhine-Main metro area"],["#rhein-neckar","Rhein-Neckar metropolitan region"],["#rheinbach","Rheinbach"],["#rheinland","rheinland"],["#rosenheim","Rosenheim region"],["#rpadmins","Kanal für Absprachen unter Repeater Admins"],["#ruhrgebiet","Ruhr area"],["#saarland","Saarland"],["#saarlorlux","Saar-Lor-Lux cross-border region (DE/FR/LU)"],["#sarlorlux","Saarland"],["#sauerland","Sauerland region"],["#seeland","Biel/Bienne region"],["#seevetal","Seevetal municipality"],["#sf6","Sf6"],["#sf7","Sf7"],["#sf7test","Sf7test"],["#sh","Schleswig-Holstein"],["#shg","Shg"],["#slf-ru","Slf Ru"],["#sn","Saxony"],["#soest","Soest district"],["#solingen","Solingen"],["#sos","Recommended emergency channel"],["#sota","Summits on the Air amateur radio"],["#spiele","Spiele"],["#sports","Sports enthusiasts"],["#st","Saxony-Anhalt"],["#stadtfunker","Amateurfunkgruppe aus Hildesheim"],["#stricken","Knitting and handicrafts"],["#stuttgart","Stuttgart metropolitan region"],["#suedpfalz","Südpfalz - southern and southeastern parts of Palatinate region"],["#suisse","French-speaking Switzerland"],["#sven","Sven"],["#svizzera","Italian-speaking Switzerland"],["#switzerland","An open channel where everybody is welcome to chat"],["#swr1-hitparade","Swr1 Hitparade"],["#taubertal","Tauber Valley region"],["#taubertal-wx","Taubertal Wx"],["#taunus","Taunus region (www.taunus-mesh.de)"],["#taunusmesh","Taunus-Mesh, öffentlich"],["#technik","Technik"],["#technikecke","Technikecke"],["#tempelhof","Tempelhof"],["#test","Hardware testing; supports local/lokal scope"],["#test-bw-str","test-bw-str"],["#test123","Test123"],["#testing","Not recommended"],["#testkanal","General testing channel"],["#th","Thuringia"],["#th-bot","Th Bot"],["#themar","Themar"],["#thw","Emergency services group"],["#trier","trier"],["#u12","U12"],["#ulm","Ulm and Neu-Ulm region"],["#unterfranken","Unterfranken"],["#untermain","Alzenau/Aschaffenburg/Miltenberg area"],["#verkehr","Traffic info from bremenvier.de"],["#vilsbiburg","Vilsbiburg, Lkr. Landshut"],["#vogelsberg","Vogelsbergkreis"],["#waldmesh","Bayerischer Wald und Umland (Vorschlag)"],["#wallis","Valais canton"],["#warnings","Official authority warnings"],["#warpe","Warpe"],["#weimar","Weimar"],["#weinstrasse","German Wine Route"],["#weiterstadt","Weiterstadt"],["#westerwald","Westerwald region"],["#westpfalz","Westpfalz"],["#wetter","Weather information"],["#wetterau","Wetterau district"],["#weyhe","Weyhe"],["#wftst","Wftst"],["#woerth-am-rhein","Woerth am Rhein"],["#wolfenbuettel","Wolfenbuettel"],["#wolfsburg","Wolfsburg city"],["#worms","Worms and Rhenish Hesse"],["#wsa","Wsa"],["#wunstorf","Wunstorf"],["#xhain","Xhain"],["#z46","Z46"],["#zak","Zollernalbkreis district"],["#zeit","Zeit"],["#zentonic","Zentonic"],["#zuerich","Zurich canton and city"],["#zwickau","Zwickau"]],"dk":[["#3fyn","Funen area channel"],["#6100","6100"],["#aalborg","Aalborg city channel"],["#aarhus","Aarhus city channel"],["#bible","Bible"],["#bornholm","Bornholm"],["#corescopebot","corescopebot"],["#danmark","National Danish channel (alt. name), live on EU MeshCore analyzer"],["#djursland","Djursland peninsula regional channel"],["#dk","National Danish channel, live on EU MeshCore analyzer"],["#dk-backbone","Danish backbone repeater coordination channel"],["#dk-bornholm","Bornholm island regional channel"],["#dk-fyn","Funen (Fyn) regional channel"],["#dk-fyn-nyborg","Nyborg (Funen) local channel"],["#dk-fyn-svendborg","Svendborg (Funen) local channel"],["#dk-kbh","Copenhagen (København) channel"],["#dk-nordsjaelland","North Zealand regional channel"],["#dk-sjaelland","Zealand (Sjælland) regional channel"],["#dk-storkbh","Greater Copenhagen channel"],["#dk-vejvagt","Danish road-watch/traffic channel"],["#dk2600","dk2600"],["#dk3400","dk3400"],["#dk4000","dk4000"],["#dk594","dk594"],["#fredericia","Fredericia city channel"],["#fyn","Funen (Fyn) channel"],["#gilleleje","gilleleje"],["#hornslet","Hornslet town channel"],["#horsens","Horsens city channel"],["#jmr","Jmr"],["#jota","Jota"],["#jylland","Jutland regional channel"],["#nordjylland","North Jutland regional channel"],["#odsherred","Odsherred"],["#oestjylland","East Jutland regional channel"],["#oz7amg","Oz7amg"],["#ping","Kanal für den Pingbot (Konnektivitäts-Test), dokumentiert auf MeshCore.dk"],["#pingdk","Pingdk"],["#scout","Danish Scouts channel"],["#skanderborg","Skanderborg town channel"],["#spejder","Danish Scouts channel (\"spejder\" = scout in Danish)"],["#taastrup","taastrup"],["#teknik","Teknik"]],"ee":[["#estonia","National Estonian channel, live on EU MeshCore analyzer"],["#kose","Kose town channel, live on EU MeshCore analyzer"],["#kriis","Estonian crisis/emergency information channel (\"kriis\" = crisis), live on EU MeshCore analyzer"],["#ru","Ru"],["#tartu","Tartu city channel, live on EU MeshCore analyzer"]],"es":[["#b0b0t","B0b0t"],["#emergencia","Emergencia"],["#nmg","Nmg"],["#testbot","Testbot"]],"fi":[["#bot","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"],["#espoo","Espoo city channel, live on EU MeshCore analyzer"],["#finland","National Finnish channel, live on EU MeshCore analyzer"],["#lohja","Lohja"],["#oulu","Oulu"],["#ping","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"],["#saaristo","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"],["#telemetry","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"],["#test","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"],["#testi","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"],["#vihti","Vihti municipality channel, live on EU MeshCore analyzer"],["#wardriving","Auf finland.meshmapper.net beobachteter Kanal (RX Channels der finnischen MeshCore-Repeater HEL/KOK/SJY/TKU)"]],"fr":[["#26-07","26 07"],["#adrasec","Channel for French civil-defense radio auxiliary ADRASEC"],["#agora","Agora"],["#agoratech","Agoratech"],["#air82","Air82"],["#alsace","Alsace region"],["#angers","Angers"],["#asso","Asso"],["#beux","Beux"],["#bismillah","Bismillah"],["#bordeaux","Bordeaux channel, live on EU MeshCore analyzer"],["#bretagne","Brittany (Bretagne) regional channel, live on EU MeshCore analyzer"],["#canal7","Canal7"],["#canaux","Canaux"],["#defense","Defense"],["#emergency","Message d'urgence UNIQUEMENT, region fr-pac"],["#f6feh","F6feh"],["#fr","France (nationwide)"],["#fr-04","Fr 04"],["#fr-05","Fr 05"],["#fr-09","Fr 09"],["#fr-27","Fr 27"],["#fr-32","Fr 32"],["#fr-41","Fr 41"],["#fr-48","Fr 48"],["#fr-83","Fr 83"],["#fr-95","Fr 95"],["#fr-nor","Fr Nor"],["#france","National French channel, live on EU MeshCore analyzer"],["#gdacs","Gdacs"],["#gironde","Gironde department channel, example used in the French naming guide"],["#grenoble","Grenoble"],["#info","Message d'information, region fr-pac"],["#jeux","Jeux"],["#la-rochelle","La Rochelle channel, used as example bound to region fr-17 in the French naming guide"],["#lens","Lens"],["#loire-atlantique","Département Loire-Atlantique, canal hashtag departemental"],["#lyon","Lyon channel; also given as the canonical commune-channel example in the French naming guide"],["#manif","Manif"],["#marseille","Marseille channel, referenced as a real-world example (scoped to fr-13) in the French naming guide"],["#meteo","Message meteo, region fr-pac"],["#meteo-brest","Meteo Brest"],["#meteo09","Meteo09"],["#meteo31","Meteo31"],["#meteo82","Meteo82"],["#metz","Metz and Moselle (Lorraine)"],["#nantes","Nantes channel, live on EU MeshCore analyzer"],["#nouvelle-aquitaine","Nouvelle-Aquitaine regional channel, live on EU MeshCore analyzer"],["#occ","Occ"],["#octogone","Octogone"],["#paca","Region PACA, region associee fr-pac"],["#panamesh","Panamesh"],["#paris","Paris channel, live on EU MeshCore analyzer"],["#paris-normandie","Paris Normandie"],["#quizz","Quizz"],["#radioamateur","Radioamateur"],["#rcsc","Channel referenced alongside #adrasec as a legitimate use-case channel"],["#rennes","Rennes"],["#rhone","Département Rhône, canal hashtag departemental"],["#saarlorlux","Saar-Lor-Lux cross-border region (DE/FR/LU)"],["#saint-germain-en-laye","Commune Saint-Germain-en-Laye, canal hashtag local"],["#sherpa","Sherpa"],["#techno","Techno"],["#test","International test channel, noted as commonly used by the French community"],["#toulon","Canton de Toulon, region associee tln"],["#toulouse","Toulouse channel, live on EU MeshCore analyzer"],["#var","Departement du Var, region associee fr-83"],["#vsg","Vsg"],["#wikipedia","Wikipedia"],["#yfjs","Yfjs"]],"gb":[["#amersham","Amersham"],["#barnsley","Barnsley"],["#beds-bucks-northants","beds-bucks-northants"],["#berks","berks"],["#berksbot","Berksbot"],["#birmingham","City channel for Birmingham"],["#blackwatervalley","Blackwatervalley"],["#blanc","Blanc"],["#bristol","bristol"],["#bristol-test","Bristol Test"],["#brs-rainbot","Brs Rainbot"],["#cake","Cake"],["#chesterfield","chesterfield"],["#colchester","Colchester"],["#communityresilience","Communityresilience"],["#cornwall","cornwall"],["#cornwallanddevon","Regional channel covering Cornwall and Devon"],["#derbyshire","derbyshire"],["#eastbourne","eastbourne"],["#eastofengland","Regional channel for the East of England"],["#essex","essex"],["#essexham","Essexham"],["#gb-est","Gb Est"],["#greatermanchester","Regional channel for Greater Manchester"],["#hampshire","hampshire"],["#hertford","hertford"],["#highland","Highland"],["#huddersfield","huddersfield"],["#hull","Hull"],["#io","Io"],["#ipswich","ipswich"],["#isleofwight","isleofwight"],["#kent","kent"],["#kernow","kernow"],["#kingnode","Kingnode"],["#londen","londen"],["#london","london"],["#longeaton","Longeaton"],["#longfast","Longfast"],["#lowestoft","lowestoft"],["#ltest","Ltest"],["#m9kel-sig-bot","M9kel Sig Bot"],["#meshcore-companion","Meshcore Companion"],["#meshcore-uk","UK-wide MeshCore public channel"],["#midlands","midlands"],["#northwales","Regional channel for North Wales"],["#northwest","northwest"],["#nota","Nota"],["#orkney","Orkney"],["#pest","Pest"],["#plumstead","Plumstead"],["#pmr","Pmr"],["#poobah","Poobah"],["#preppersuk","Preppersuk"],["#public2","Public2"],["#sa-chat","Sa Chat"],["#scotland","scotland"],["#shetland","Shetland"],["#solent","solent"],["#somerset","somerset"],["#spire","spire"],["#staffs-n-stoke","Staffs N Stoke"],["#suffolk","suffolk"],["#sussexcoast","Sussexcoast"],["#trans","Trans"],["#versions","Versions"],["#wales","wales"],["#walesandwest","Regional scope channel for South Wales & the West of England (scope swsw)"],["#walesandwest-chat","Local chat channel for South Wales & the West, no scope restriction"],["#walesandwest-wx","Walesandwest Wx"],["#whatever","Whatever"],["#wiltshire","Wiltshire"],["#wirral","Wirral"],["#worksop","Worksop"],["#yorkshire","yorkshire"],["#yorkshirenet","Yorkshire MeshCore network channel, linked to a Yorkshire mesh Facebook group"]],"gr":[["#hub","Hub"]],"hu":[["#debrecen","Debrecen and surrounding area chat channel"],["#fucktuality","Fucktuality"],["#hungary","General Hungarian chat channel"],["#mt","Mt"],["#retek2016","Retek2016"],["#szhely","Szhely"],["#veszhelyzet","Disaster management news and lake storm warning system info channel"]],"ie":[["#cork","City/county channel for Cork, Ireland"],["#dublin","Dublin region"],["#grec","Grec"],["#ireland","Ireland"],["#kildare","Kildare"],["#lifethreat","For notifications of events that may post risk to health or safety"],["#luas","Luas"],["#mayo","County Mayo channel (distinct from #mayo-mesh), live on EU MeshCore analyzer"],["#mayo-mesh","County Mayo mesh networking channel — Ireland's first, per MeshCore Europe community directory"],["#norniron","Northern Ireland"],["#test","Channel for testing your connection"]],"im":[["#manx","Isle of Man channel; region scope iom"]],"ioi":[["#ioi-test","Island of Ireland test channel for running a Health Check, region scope ioi"],["#wardrive","ioi-admin traffic, wardrive pings, separate from ioi"],["#wardriving","MeshMapper coverage-mapping pings channel, scoped ioi"]],"is":[["#wardriving","Auf rkv.meshmapper.net (Reykjavik) beobachteter Kanal (RX Channels)"]],"it":[["#alert-torino","Alert Torino"],["#bot","Robots lives here"],["#drc","Drc"],["#lagomaggiore","Lagomaggiore"],["#lifo","Lifo"],["#meteo-milano","Automated weather bulletin for Milano"],["#meteo-varazze","Meteo Varazze"],["#meteoallerta","Meteoallerta"],["#ostia","Ostia"],["#prove","Main testing channel for Italy"],["#terremoti","Terremoti"],["#test-test","Test Test"],["#torino","Torino"],["#trieste","Trieste"],["#vls","Vls"]],"lt":[["#baltics","Baltics"],["#bot","Separater Kanal für Bots, Scope lt"],["#dg","Dg"],["#emergency","Notfall-Kanal, Scope lt"],["#hamradio","Kanal für Funkamateure, Scope lt"],["#iranga","Kanal für Ausrüstung/Equipment, Scope lt"],["#kaunas","Kanal für Kaunas, Scope kun"],["#lietuva","National Lithuanian channel, live on EU MeshCore analyzer"],["#nvln","Nvln"],["#pauls","Pauls"],["#pietu-lietuva","Südlitauen-Kanal, Scope kun; laut Quelle aktuell ungenutzt/für die Zukunft beschrieben"],["#rytu-lietuva","Ostlitauen-Kanal, Scope vno; laut Quelle aktuell ungenutzt/für die Zukunft beschrieben"],["#siaures-lietuva","Nordlitauen-Kanal, Scope laut Quelle plq; aktuell ungenutzt/für die Zukunft beschrieben"],["#test","Test-/Ping-Kanal, Scope lt: alle ping/test-Nachrichten"],["#vakaru-lietuva","Westlitauen-Kanal, Scope laut Quelle sqq; aktuell ungenutzt/für die Zukunft beschrieben"],["#vilnius","Kanal für Vilnius, Scope vno"],["#wardriving","Für Netzwerk-Wardriving; Region wird automatisch via MeshMapper-App gesetzt"]],"lu":[["#luxembourg","Luxembourg (nationwide)"],["#saarlorlux","Saar-Lor-Lux cross-border region (DE/FR/LU)"],["#trafic","Trafic"]],"mg":[["#krabbegat","Krabbegat"],["#ncbr","Ncbr"],["#repboz","Repboz"]],"nl":[["#0000","0000"],["#007","007"],["#024-bot","024-bot"],["#033","033"],["#035","035"],["#05gap","05gap"],["#06","06"],["#06-de","06-de"],["#07","07"],["#1","1"],["#11","11"],["#112","112"],["#1191","1191"],["#11m","11m"],["#1337","1337"],["#134","134"],["#161","161"],["#1924","1924"],["#2","2"],["#222","222"],["#22291","22291"],["#232","232"],["#2321","2321"],["#23e7s","23e7s"],["#2600","2600"],["#27mc","27mc"],["#28","28"],["#2a","2a"],["#2ch","2ch"],["#3","3"],["#3106","3106"],["#31vwlr","31vwlr"],["#32","32"],["#3320","3320"],["#3625","3625"],["#38dwdwarn","38dwdwarn"],["#3diy","3diy"],["#3dprint","3dprint"],["#3dprinting","3dprinting"],["#3fyn","3fyn"],["#4","4"],["#40","40"],["#40c3","40c3"],["#4132","4132"],["#41m","41m"],["#42","42"],["#420","420"],["#42489","42489"],["#4444","4444"],["#446","446"],["#4hbl","4hbl"],["#5","5"],["#52a","52a"],["#52esw","52esw"],["#53","53"],["#5xx","5xx"],["#5xxx","5xxx"],["#604","604"],["#606","606"],["#60al0","60al0"],["#63","63"],["#69","69"],["#6c3v","6c3v"],["#6k1f3","6k1f3"],["#70cm","70cm"],["#73","73"],["#73s","73s"],["#73sbe","73sbe"],["#8419","8419"],["#8a69p","8a69p"],["#9","9"],["#95033","95033"],["#9bwha","9bwha"],["#9u34l","9u34l"],["#a","a"],["#a03","a03"],["#a15","a15"],["#a22","a22"],["#a28","a28"],["#a47","a47"],["#aa","aa"],["#aaa","aaa"],["#aalborg","aalborg"],["#aalsmeer","aalsmeer"],["#aarhus","aarhus"],["#ab","ab"],["#abc","abc"],["#abdc","abdc"],["#abdl","abdl"],["#ac254","ac254"],["#acab","acab"],["#acht","acht"],["#achterhoek","achterhoek"],["#adenau","adenau"],["#adg","adg"],["#adhs","adhs"],["#admin","admin"],["#adsb","adsb"],["#adverts","adverts"],["#afd","afd"],["#afrithonbot","afrithonbot"],["#afstandstest","afstandstest"],["#afstandtest","afstandtest"],["#afu","afu"],["#afu-cbfunk","afu-cbfunk"],["#afu-rh","afu-rh"],["#agnes","agnes"],["#ai","ai"],["#ai-defcon","ai-defcon"],["#aich","aich"],["#airdrie","airdrie"],["#airshowsanicole","airshowsanicole"],["#akdebate","akdebate"],["#alabala123","alabala123"],["#alaska","alaska"],["#alert","alert"],["#alerts","alerts"],["#alerts-test","alerts-test"],["#alertswiss","alertswiss"],["#ales","ales"],["#alfeld","alfeld"],["#alkmaar","alkmaar"],["#allr","allr"],["#almelo","almelo"],["#almere","almere"],["#alpesmaritimes","alpesmaritimes"],["#alphabot","alphabot"],["#alphen","alphen"],["#alsace","alsace"],["#altena","altena"],["#alzey","alzey"],["#amateurfunk","amateurfunk"],["#amateurs","amateurs"],["#ameland","ameland"],["#amersfoort","amersfoort"],["#amiga","amiga"],["#amradio","amradio"],["#amrron","amrron"],["#amrs","amrs"],["#ams","ams"],["#amstelland","amstelland"],["#amstelveen","amstelveen"],["#amsterdam","amsterdam"],["#anal","anal"],["#analyser","analyser"],["#anarchy","anarchy"],["#anchorage","anchorage"],["#angrynerds","angrynerds"],["#anime","anime"],["#anjt","anjt"],["#anoniememeshcoreverslaafden","anoniememeshcoreverslaafden"],["#antelopevalley","antelopevalley"],["#antifa","antifa"],["#antwerpen","antwerpen"],["#ap","ap"],["#apeldoorn","apeldoorn"],["#apero","apero"],["#apero-bre","apero-bre"],["#apex","apex"],["#appelmoes","appelmoes"],["#araca22","araca22"],["#aracmesh","aracmesh"],["#arad","arad"],["#ardf","ardf"],["#arduino","arduino"],["#ares","ares"],["#argentina","argentina"],["#arizona","arizona"],["#arnhem","arnhem"],["#arras","arras"],["#arrs","arrs"],["#artificialintelligence","artificialintelligence"],["#asb","asb"],["#assen","assen"],["#astrophotography","astrophotography"],["#at","at"],["#at-bgld","at-bgld"],["#at-hl","at-hl"],["#at-ktn-bot","at-ktn-bot"],["#at-ost","at-ost"],["#at-stmk","at-stmk"],["#at-w","at-w"],["#atak","atak"],["#athens","athens"],["#atlanta","atlanta"],["#atlmesh","atlmesh"],["#atomsikkerhetstiltak","atomsikkerhetstiltak"],["#au44sb","au44sb"],["#auckland","auckland"],["#aussig","aussig"],["#austerlitz","austerlitz"],["#austin","austin"],["#australia","australia"],["#austria","austria"],["#autism","autism"],["#autoverhuur","autoverhuur"],["#avc","avc"],["#aveiro","aveiro"],["#aviation","aviation"],["#avl","avl"],["#awt","awt"],["#b","b"],["#b-bok","b-bok"],["#b-stby","b-stby"],["#b26","b26"],["#b37","b37"],["#b72et","b72et"],["#baarn","baarn"],["#backup","backup"],["#bacon","bacon"],["#baden-baden","baden-baden"],["#balthazar","balthazar"],["#baltimore","baltimore"],["#bami","bami"],["#banat","banat"],["#banat-ro","banat-ro"],["#bangalore","bangalore"],["#bangkok","bangkok"],["#barcelona","barcelona"],["#barneveld","barneveld"],["#bart","bart"],["#based","based"],["#basel","basel"],["#bassieenadriaan","bassieenadriaan"],["#bath","bath"],["#bathurst","bathurst"],["#bauerbahn","bauerbahn"],["#bawue","bawue"],["#bay","bay"],["#bayarea","bayarea"],["#bayern","bayern"],["#bayreuth","bayreuth"],["#bbot","bbot"],["#bbq","bbq"],["#bbs","bbs"],["#bbsts","bbsts"],["#bbx","bbx"],["#bc","bc"],["#bcarc","bcarc"],["#bcf","bcf"],["#bcferries","bcferries"],["#bcn","bcn"],["#bctransit","bctransit"],["#be","be"],["#be-lgg","be-lgg"],["#bears","bears"],["#bedburg","bedburg"],["#beds-bucks-northants","beds-bucks-northants"],["#beer","beer"],["#belimburg","belimburg"],["#bemesh","bemesh"],["#benedikt","benedikt"],["#beograd","beograd"],["#bergenopzoom","bergenopzoom"],["#bergischesland","bergischesland"],["#bergstrasse","bergstrasse"],["#berks","berks"],["#berlin","berlin"],["#berlinbrandenburg","berlinbrandenburg"],["#berlinmesh","berlinmesh"],["#bern","bern"],["#best","best"],["#betuwe","betuwe"],["#beuningen","beuningen"],["#beverwijk","beverwijk"],["#beylix","beylix"],["#bfc","bfc"],["#bgl","bgl"],["#bgld","bgld"],["#bgr","bgr"],["#bham","bham"],["#bhx","bhx"],["#biberach","biberach"],["#biddinghuizen","biddinghuizen"],["#bielefeld","bielefeld"],["#bienen","bienen"],["#bier","bier"],["#bike","bike"],["#biker","biker"],["#billerbeck","billerbeck"],["#bills","bills"],["#bingo","bingo"],["#birmingham","birmingham"],["#birt","birt"],["#biw","biw"],["#blabla","blabla"],["#blackout","blackout"],["#bladel","Bladel"],["#bladtunge","bladtunge"],["#blagues","blagues"],["#blubb","blubb"],["#blue-mountains","blue-mountains"],["#bmks","bmks"],["#bna","bna"],["#bna-wx","bna-wx"],["#bnd","bnd"],["#boarder","boarder"],["#boaz","boaz"],["#bob","bob"],["#bochum","bochum"],["#bock","bock"],["#boe","boe"],["#boeblingen","boeblingen"],["#bogota","bogota"],["#bollenstreek","bollenstreek"],["#bonn","bonn"],["#bonnwetter","bonnwetter"],["#bookclub","bookclub"],["#books","books"],["#bordeaux","bordeaux"],["#borne","borne"],["#borssele","borssele"],["#bosco","Bosco"],["#boston","boston"],["#bot","bot"],["#bot-bham","bot-bham"],["#bot-eug","bot-eug"],["#bot-everett","bot-everett"],["#bot-kelso","bot-kelso"],["#bot-pdx","bot-pdx"],["#bot-puyallup","bot-puyallup"],["#bot-sea","bot-sea"],["#bot-seattle","bot-seattle"],["#bot-sle","bot-sle"],["#bot-tacoma","bot-tacoma"],["#bot-test","bot-test"],["#bot-test-test","bot-test-test"],["#bot-van","bot-van"],["#bot2","bot2"],["#botczwa","botczwa"],["#botlodzkie","botlodzkie"],["#bots","bots"],["#bott","bott"],["#bottest","bottest"],["#boulder","boulder"],["#bpla","bpla"],["#braband","braband"],["#brabant","brabant"],["#braga","braga"],["#brandenburg","brandenburg"],["#brandstofprijzen","brandstofprijzen"],["#brandweer","brandweer"],["#brasil","brasil"],["#brasov","brasov"],["#bratislava","bratislava"],["#braty","braty"],["#braunschweig","braunschweig"],["#brazil","brazil"],["#breda","breda"],["#bremen","bremen"],["#bremesh","bremesh"],["#brest","brest"],["#bretagne","bretagne"],["#breukelen","breukelen"],["#bridge","bridge"],["#brighton","brighton"],["#brisbane","brisbane"],["#bristol","bristol"],["#brno","brno"],["#bronbemaling","bronbemaling"],["#brooklyn","brooklyn"],["#bruchsal","bruchsal"],["#brugge","brugge"],["#brussels","brussels"],["#bruxelles","bruxelles"],["#brzeg-ogolny","brzeg-ogolny"],["#bsb","bsb"],["#bsg","bsg"],["#bsides","bsides"],["#bsmesh","bsmesh"],["#bsrg","bsrg"],["#btest","btest"],["#bubu","bubu"],["#buch","buch"],["#buchholz","buchholz"],["#bucuresti","bucuresti"],["#budapest","budapest"],["#budejce","budejce"],["#buds","buds"],["#buenosaires","buenosaires"],["#bulgaria","bulgaria"],["#burcht","burcht"],["#burgernet","burgernet"],["#burnley","burnley"],["#bury","bury"],["#busoc","busoc"],["#bussum","bussum"],["#bw","bw"],["#bycno","bycno"],["#c","c"],["#c-64","c-64"],["#c1a2oy","c1a2oy"],["#c3re","c3re"],["#caek","caek"],["#caldas","caldas"],["#caldasdarainha","caldasdarainha"],["#calgary","calgary"],["#calw","calw"],["#cambridge","cambridge"],["#cambridgeshire","cambridgeshire"],["#camping","camping"],["#canada","canada"],["#canberra","canberra"],["#cannel","cannel"],["#cao","cao"],["#capb1","capb1"],["#capelleaandenijssel","capelleaandenijssel"],["#capetown","capetown"],["#capi","capi"],["#capitolhill","capitolhill"],["#card","card"],["#cars","cars"],["#cary","cary"],["#cascadia","cascadia"],["#castelobranco","castelobranco"],["#castlefest","castlefest"],["#castricum","castricum"],["#cat","cat"],["#cats","cats"],["#cb","cb"],["#cb19","cb19"],["#cb27","cb27"],["#cbfunk","cbfunk"],["#cbradio","cbradio"],["#ccc","ccc"],["#cdarc","cdarc"],["#cdmesh","cdmesh"],["#cdmx","cdmx"],["#central-oregon","central-oregon"],["#cern","cern"],["#cert","cert"],["#cf","cf"],["#cfwnb","cfwnb"],["#ch","ch"],["#ch-fr","ch-fr"],["#ch-test","ch-test"],["#ch222","ch222"],["#cha-bot","cha-bot"],["#cha-test","cha-test"],["#channel","channel"],["#channels","channels"],["#chaos","chaos"],["#chat","chat"],["#chatchannel","chatchannel"],["#chatgpt","chatgpt"],["#chatroom","chatroom"],["#chattanooga","chattanooga"],["#check","check"],["#chemnitz","chemnitz"],["#chesterfield","chesterfield"],["#chicago","chicago"],["#chile","chile"],["#chocolatine","chocolatine"],["#chp","chp"],["#chtest","chtest"],["#chuck","chuck"],["#clafoutis","clafoutis"],["#cluj","cluj"],["#cmd","cmd"],["#cmdd","cmdd"],["#code","code"],["#coding","coding"],["#coffee","coffee"],["#colombia","colombia"],["#colorado","colorado"],["#connections","connections"],["#copenhagen","copenhagen"],["#cork","cork"],["#cornmeisternl","cornmeisternl"],["#cornwall","cornwall"],["#cornwallanddevon","cornwallanddevon"],["#coventry","coventry"],["#cpop","cpop"],["#cq","cq"],["#craiova","craiova"],["#cranfield","cranfield"],["#crawley","crawley"],["#criticalmass","criticalmass"],["#cruxin","cruxin"],["#cs","cs"],["#csy","csy"],["#ct","ct"],["#cubs","cubs"],["#culemborg","culemborg"],["#cullman","cullman"],["#cumbria","cumbria"],["#cus","cus"],["#custom-firmware","custom-firmware"],["#cvro","cvro"],["#cyber","cyber"],["#cycling","cycling"],["#czech","czech"],["#d3nkc","d3nkc"],["#d85jjz","d85jjz"],["#dab","dab"],["#dach","dach"],["#dallas","dallas"],["#danmark","danmark"],["#dara","dara"],["#darc","darc"],["#dares","dares"],["#darkroom","darkroom"],["#darmstadt","darmstadt"],["#dartford","dartford"],["#dased","dased"],["#daytonnews","daytonnews"],["#dayz","dayz"],["#db0sl","db0sl"],["#dc","dc"],["#dd-companion","dd-companion"],["#dd-meshcon","dd-meshcon"],["#dd-ping","dd-ping"],["#dd-repeater","dd-repeater"],["#de","de"],["#de-bb","de-bb"],["#de-bb-bar","de-bb-bar"],["#de-bb-los","de-bb-los"],["#de-bb-ohv","de-bb-ohv"],["#de-be","de-be"],["#de-bebb","de-bebb"],["#de-bot","de-bot"],["#de-bw","de-bw"],["#de-bw-bb","de-bw-bb"],["#de-bw-str","de-bw-str"],["#de-by","de-by"],["#de-de","de-de"],["#de-mitte","de-mitte"],["#de-mv","de-mv"],["#de-ni","de-ni"],["#de-nord","de-nord"],["#de-nw","de-nw"],["#de-nw-nina-pott","de-nw-nina-pott"],["#de-ost","de-ost"],["#de-ping","de-ping"],["#de-rp","de-rp"],["#de-sn","de-sn"],["#de-sn-dd","de-sn-dd"],["#de-sued","de-sued"],["#de-th","de-th"],["#debrecen","debrecen"],["#debug","debug"],["#default","default"],["#deil","deil"],["#dekroeg","dekroeg"],["#delaar","delaar"],["#delft","delft"],["#delhi","delhi"],["#demeern","demeern"],["#den-helder","den-helder"],["#denbosch","denbosch"],["#denhaag","denhaag"],["#denhelder","denhelder"],["#denmark","denmark"],["#denver","denver"],["#derby","derby"],["#derbyshire","derbyshire"],["#desertrat","desertrat"],["#detmold","detmold"],["#detroit","detroit"],["#deurne","deurne"],["#deutschland","deutschland"],["#dev","dev"],["#deventer","deventer"],["#devnull","devnull"],["#devon","devon"],["#dex","dex"],["#df0uk","df0uk"],["#dfw","dfw"],["#dg7","dg7"],["#dhr","dhr"],["#diabetes","diabetes"],["#diest","diest"],["#digitalecloud","digitalecloud"],["#digitalestad","digitalestad"],["#dinteloord","dinteloord"],["#dinx","dinx"],["#dipol","dipol"],["#dirage","dirage"],["#dirty","dirty"],["#dispatches","dispatches"],["#display","display"],["#diy","diy"],["#dj","dj"],["#dk","dk"],["#dk-kbh","dk-kbh"],["#dk-vejvagt","dk-vejvagt"],["#dk0a","dk0a"],["#dk3","dk3"],["#dk33","dk33"],["#dl","dl"],["#dl-mitte","dl-mitte"],["#dm69","dm69"],["#dmc","dmc"],["#dme","dme"],["#dmg","dmg"],["#dmitrov","dmitrov"],["#dmr","dmr"],["#dnmd","dnmd"],["#doesburg","doesburg"],["#doetinchem","doetinchem"],["#dogs","dogs"],["#dolleman","dolleman"],["#dolnoslaskie","dolnoslaskie"],["#dom","dom"],["#domoticz","domoticz"],["#dooieboel","dooieboel"],["#doorn","doorn"],["#dordrecht","dordrecht"],["#dorset","dorset"],["#dortmund","dortmund"],["#dote","dote"],["#douai","douai"],["#doubs","doubs"],["#drco","drco"],["#drechtsteden","drechtsteden"],["#drente","drente"],["#drenthe","drenthe"],["#dresden","dresden"],["#drg","drg"],["#driewegen","driewegen"],["#drivebc","drivebc"],["#drk","drk"],["#drugs","drugs"],["#drunen","drunen"],["#ds-test","ds-test"],["#dtis","dtis"],["#dtm","dtm"],["#dtv","dtv"],["#dublin","dublin"],["#duesseldorf","duesseldorf"],["#duisburg","duisburg"],["#duiven","duiven"],["#durlach","durlach"],["#dutch","dutch"],["#dutchmeshcore","dutchmeshcore"],["#dwqtr","dwqtr"],["#dx","dx"],["#dxjungle","DX Jungle - Nederlandstalige MeshCore community"],["#e14","e14"],["#e25","e25"],["#earthquake","earthquake"],["#eastbay","eastbay"],["#eastbourne","eastbourne"],["#eastmidlands","eastmidlands"],["#eastofengland","eastofengland"],["#eastside","eastside"],["#eberswalde","eberswalde"],["#echo","echo"],["#echoai","echoai"],["#echotest","echotest"],["#ede","ede"],["#edgar","edgar"],["#edgecase","edgecase"],["#edinburgh","edinburgh"],["#eee","eee"],["#eemnes","eemnes"],["#ef30","ef30"],["#eggp","eggp"],["#ehbo","ehbo"],["#ehv","ehv"],["#ei","ei"],["#eickel","eickel"],["#eifel","eifel"],["#eindhoven","eindhoven"],["#elbtunnel","elbtunnel"],["#elburg","elburg"],["#elderveld","elderveld"],["#electronics","electronics"],["#elmshorn","elmshorn"],["#emcomm","emcomm"],["#emergency","emergency"],["#emf","emf"],["#emmen","emmen"],["#empiremesh","empiremesh"],["#engelen","engelen"],["#english","english"],["#enna","enna"],["#enschede","enschede"],["#ente","ente"],["#eppelheim","eppelheim"],["#erfurt","erfurt"],["#erwitte","erwitte"],["#erzgebirge","erzgebirge"],["#es-c","es-c"],["#eschweiler","eschweiler"],["#escondido","escondido"],["#esp32","esp32"],["#espoo","espoo"],["#essen","essen"],["#essex","essex"],["#est","est"],["#estal","estal"],["#estonia","estonia"],["#etten-leur","etten-leur"],["#ettlingen","ettlingen"],["#eu","eu"],["#europa","europa"],["#europe","europe"],["#evac","evac"],["#events-elmshorn","events-elmshorn"],["#evenvroegopstaan","evenvroegopstaan"],["#ewr","ewr"],["#exeter","exeter"],["#ezd","ezd"],["#ezhe","ezhe"],["#ezhi","ezhi"],["#f-39u","f-39u"],["#f1","f1"],["#f38","f38"],["#f4r","f4r"],["#f8kly","f8kly"],["#f8kox","f8kox"],["#faazq","faazq"],["#fab","fab"],["#farc","farc"],["#faro","faro"],["#fat","fat"],["#fau","fau"],["#faunabuurt","faunabuurt"],["#fax","fax"],["#fbaw","fbaw"],["#fehmarn","fehmarn"],["#feuerwehr","feuerwehr"],["#ffb","ffb"],["#ffbh","ffbh"],["#ffdd","ffdd"],["#ffm","ffm"],["#ffnw","ffnw"],["#fieldday","fieldday"],["#fife","fife"],["#film","film"],["#finance","finance"],["#finchy","finchy"],["#finland","finland"],["#fire","fire"],["#fish","fish"],["#fjz","fjz"],["#flachwitze","flachwitze"],["#flevoland","flevoland"],["#flightradar24","flightradar24"],["#flintshire","flintshire"],["#flip","flip"],["#flohmarkt","flohmarkt"],["#flood","flood"],["#florida","florida"],["#fmo","fmo"],["#foo","foo"],["#foobot","foobot"],["#food","food"],["#football","football"],["#formule1","formule1"],["#fosdem","fosdem"],["#foto","foto"],["#fouras","fouras"],["#fpv","fpv"],["#fr","fr"],["#fr-05-gap","fr-05-gap"],["#fr-06","fr-06"],["#fr-07","fr-07"],["#fr-11","fr-11"],["#fr-13","fr-13"],["#fr-19","fr-19"],["#fr-29","fr-29"],["#fr-30","fr-30"],["#fr-31","fr-31"],["#fr-33","fr-33"],["#fr-34","fr-34"],["#fr-38","fr-38"],["#fr-40","fr-40"],["#fr-42","fr-42"],["#fr-44","fr-44"],["#fr-49","fr-49"],["#fr-57","fr-57"],["#fr-59","fr-59"],["#fr-62","fr-62"],["#fr-63","fr-63"],["#fr-64","fr-64"],["#fr-69","fr-69"],["#fr-71","fr-71"],["#fr-78","fr-78"],["#fr-79","fr-79"],["#fr-84","fr-84"],["#fr-91","fr-91"],["#fr-92","fr-92"],["#fr-ara","fr-ara"],["#fr-bc","fr-bc"],["#fr-bfc","fr-bfc"],["#fr-c9","fr-c9"],["#fr-fr","fr-fr"],["#fr-hdf","fr-hdf"],["#fr-idf","fr-idf"],["#fr-naq","fr-naq"],["#fr-occ","fr-occ"],["#fr76","fr76"],["#france","france"],["#franken","franken"],["#frankfurt","frankfurt"],["#frblabla","frblabla"],["#frc","frc"],["#freebeer","freebeer"],["#freehardware","freehardware"],["#freewine","freewine"],["#freiburg","freiburg"],["#friedrichshafen","friedrichshafen"],["#friesland","friesland"],["#frl","frl"],["#frn","frn"],["#fryslan","fryslan"],["#ftc","ftc"],["#fubb","fubb"],["#fulda","fulda"],["#fun","fun"],["#fupp","fupp"],["#furry","furry"],["#fussball","fussball"],["#fuz","fuz"],["#fvd","fvd"],["#fyn","fyn"],["#g09","g09"],["#g27","g27"],["#g3cuu","g3cuu"],["#g4","g4"],["#g487","g487"],["#g8py","g8py"],["#ga","ga"],["#gaber","gaber"],["#gabik","gabik"],["#gaia","gaia"],["#games","games"],["#gaming","gaming"],["#garden","garden"],["#gas","gas"],["#gateway","gateway"],["#gay","gay"],["#gberg","gberg"],["#gch","gch"],["#gdn","gdn"],["#gdynia","gdynia"],["#ge","ge"],["#geg","geg"],["#gejas","gejas"],["#gela","gela"],["#gelderland","gelderland"],["#geldermalsen","geldermalsen"],["#gelsenkirchen","gelsenkirchen"],["#general","general"],["#genk","genk"],["#gent","gent"],["#geocaching","geocaching"],["#geopolitics","geopolitics"],["#georgia","georgia"],["#gera","gera"],["#gerand","gerand"],["#germany","germany"],["#gertz","gertz"],["#gezellig","gezellig"],["#gft","gft"],["#ghcq","Ghcq"],["#gironde","gironde"],["#gisborne","gisborne"],["#gj","gj"],["#gl","gl"],["#gla","gla"],["#glarnerland","glarnerland"],["#glrc","glrc"],["#gmr","gmr"],["#gmrbot","gmrbot"],["#gmrs","gmrs"],["#gmrsradio","gmrsradio"],["#gno","gno"],["#gnpa","gnpa"],["#goat","goat"],["#goblin","goblin"],["#goblinden","goblinden"],["#goedemorgen","goedemorgen"],["#goedenavond","goedenavond"],["#goedenmorgen","goedenmorgen"],["#goes","goes"],["#goettingen","goettingen"],["#goirle","goirle"],["#gooi","gooi"],["#gorlice","gorlice"],["#got","got"],["#gotha","gotha"],["#gouda","gouda"],["#gpn","gpn"],["#gps","gps"],["#gr","gr"],["#gr57","gr57"],["#grappen","grappen"],["#graz","graz"],["#greatermanchester","greatermanchester"],["#greifswald","greifswald"],["#grevenbroich","grevenbroich"],["#groenehart","groenehart"],["#groesbeek","groesbeek"],["#grolli","grolli"],["#grondslag","grondslag"],["#groningen","groningen"],["#grove","grove"],["#grri","grri"],["#grunn","grunn"],["#gsn","gsn"],["#gta","gta"],["#gtc","gtc"],["#gu","gu"],["#guernsey","guernsey"],["#gunmen","gunmen"],["#guns","guns"],["#gwn","gwn"],["#gwnl","gwnl"],["#gyatv","gyatv"],["#gyverbot","gyverbot"],["#h15","h15"],["#h2c","h2c"],["#h33","h33"],["#h4x","h4x"],["#h73","h73"],["#ha","ha"],["#haaglanden","haaglanden"],["#haarlem","haarlem"],["#hac","hac"],["#hacker","hacker"],["#hackers","hackers"],["#hackerspacenijmegen","hackerspacenijmegen"],["#hacktheplanet","hacktheplanet"],["#hadr","hadr"],["#hageland","hageland"],["#hagen","hagen"],["#hahab","hahab"],["#hal9k","hal9k"],["#halle","halle"],["#ham","ham"],["#hamburg","hamburg"],["#hamburghafenlive","hamburghafenlive"],["#hamfest","hamfest"],["#hampshire","hampshire"],["#hamradio","hamradio"],["#hamradionederland","hamradionederland"],["#hannover","hannover"],["#hansemesh","hansemesh"],["#harderwijk","harderwijk"],["#harlingen","harlingen"],["#harrow","harrow"],["#hashtags","hashtags"],["#hastings","hastings"],["#hattingen","hattingen"],["#hawaii","hawaii"],["#hb9ag","hb9ag"],["#hb9oh","hb9oh"],["#hbc","hbc"],["#hbn","hbn"],["#hdf","hdf"],["#healthcheck","healthcheck"],["#heerhugowaard","heerhugowaard"],["#heesselt","heesselt"],["#hef","hef"],["#heidemesh","heidemesh"],["#heimsheim","heimsheim"],["#hellendoornrally","hellendoornrally"],["#hellevoetsluis","hellevoetsluis"],["#hello","hello"],["#helmond","helmond"],["#helmstedt","helmstedt"],["#help","help"],["#helsinki","helsinki"],["#helvoirt","helvoirt"],["#hemer","hemer"],["#hengelo","hengelo"],["#hepia","hepia"],["#hertford","hertford"],["#hessen","hessen"],["#hetterras","hetterras"],["#hetweerinjegemeente","hetweerinjegemeente"],["#heukelum","heukelum"],["#hey","hey"],["#hfra5","hfra5"],["#hgw","hgw"],["#hho","Hho"],["#hi","hi"],["#hia","hia"],["#hidden","hidden"],["#hidesert","hidesert"],["#hifi","hifi"],["#high-wycombe","high-wycombe"],["#highlands","highlands"],["#hike","hike"],["#hiking","hiking"],["#hildesheim","hildesheim"],["#hilfe","hilfe"],["#hilversum","hilversum"],["#hilversum-testen","hilversum-testen"],["#hjv","hjv"],["#hmue","hmue"],["#hollabrunn","hollabrunn"],["#holly","holly"],["#hollytest","hollytest"],["#home","home"],["#homeassistant","homeassistant"],["#honk","honk"],["#honolulu","honolulu"],["#hoofddorp","hoofddorp"],["#hoogland","hoogland"],["#hoorn","hoorn"],["#horsens","horsens"],["#houston","houston"],["#houten","houten"],["#howlbot","howlbot"],["#hps","hps"],["#hrcc","hrcc"],["#hrt","hrt"],["#hsg","hsg"],["#hsluis","hsluis"],["#hsnl","hsnl"],["#huddersfield","huddersfield"],["#huh","huh"],["#hulla","hulla"],["#hume","hume"],["#hunebedronde","Hunebedronde"],["#hungary","hungary"],["#hvm","hvm"],["#hvv26","hvv26"],["#hydepark","hydepark"],["#i17","i17"],["#ian","ian"],["#iasi","iasi"],["#iasi-bot","iasi-bot"],["#ibybz","ibybz"],["#icewatch","icewatch"],["#icmp","icmp"],["#idf","idf"],["#idt","idt"],["#ie","ie"],["#ihateclankers","ihateclankers"],["#ijburg","ijburg"],["#ijsselstein","ijsselstein"],["#ikhebeenpunt","ikhebeenpunt"],["#il","il"],["#il-zi","il-zi"],["#illawarra","illawarra"],["#illingen","illingen"],["#india","india"],["#indonesia","indonesia"],["#info","info"],["#infobot","infobot"],["#infosec","infosec"],["#ingolstadt","ingolstadt"],["#inn-salzach","inn-salzach"],["#ino","ino"],["#insomnia","insomnia"],["#invite","invite"],["#inw","inw"],["#ioi","ioi"],["#ioi-test","ioi-test"],["#iom","iom"],["#iot","iot"],["#iow","iow"],["#ipswich","ipswich"],["#ireland","ireland"],["#isarmesh","isarmesh"],["#iserlohn","iserlohn"],["#isleofwight","isleofwight"],["#isny","isny"],["#it","it"],["#italia","italia"],["#italy","italy"],["#itbot","itbot"],["#itsbritneybitch","itsbritneybitch"],["#ivy","ivy"],["#j-cce","j-cce"],["#j39ys","j39ys"],["#j6-qa","j6-qa"],["#jakarta","jakarta"],["#japan","japan"],["#jarno","jarno"],["#jaslo","jaslo"],["#jays","jays"],["#jbten","jbten"],["#jeffcomesh","jeffcomesh"],["#jelcz","jelcz"],["#jena","jena"],["#jizak","jizak"],["#jj","jj"],["#jockgrim","jockgrim"],["#joep","joep"],["#john","john"],["#joke","joke"],["#jokes","jokes"],["#jrs","jrs"],["#js01","js01"],["#jsr","jsr"],["#juelich","juelich"],["#junk","junk"],["#jura","jura"],["#jylland","jylland"],["#k2s0","k2s0"],["#k6pqn","k6pqn"],["#ka-pf","ka-pf"],["#kaaskop","kaaskop"],["#kafe","kafe"],["#kalmar","kalmar"],["#kalmar-sensors","kalmar-sensors"],["#kampen","kampen"],["#kan","kan"],["#kanaal14","Kanaal14"],["#kanal","kanal"],["#kanalen","kanalen"],["#karlsruhe","karlsruhe"],["#kaspichan","kaspichan"],["#kassel","kassel"],["#kats","kats"],["#katwijk","katwijk"],["#kba","kba"],["#kees","kees"],["#kek","kek"],["#kempen","kempen"],["#kennemerland","kennemerland"],["#kent","kent"],["#kenya","kenya"],["#ker","ker"],["#kernow","kernow"],["#kessel","kessel"],["#kettwig","kettwig"],["#kf","kf"],["#khant","khant"],["#kid","kid"],["#kiekr","kiekr"],["#kiel","kiel"],["#kink","kink"],["#kinzigtal","kinzigtal"],["#kitzingen","kitzingen"],["#kiwix","kiwix"],["#kixs","kixs"],["#klin","klin"],["#kn","kn"],["#koblenz","koblenz"],["#kod-bot","kod-bot"],["#koeln","koeln"],["#koeppel","koeppel"],["#koffie","koffie"],["#konfiguration","konfiguration"],["#konin","konin"],["#korea","korea"],["#kortrijk","kortrijk"],["#kose","kose"],["#kosice","kosice"],["#kp","kp"],["#krai","krai"],["#kraichgau","kraichgau"],["#krefeld","krefeld"],["#krg","krg"],["#kriis","kriis"],["#krisenvorsorge","krisenvorsorge"],["#krosno","krosno"],["#krve","krve"],["#ktn","ktn"],["#kubecon","kubecon"],["#kuerten","kuerten"],["#kulmbach","kulmbach"],["#kurt","kurt"],["#ky","ky"],["#l18","l18"],["#l6-jm0","l6-jm0"],["#la","la"],["#lafc","lafc"],["#lagos","lagos"],["#lancashire","lancashire"],["#landshut","landshut"],["#langenberg","langenberg"],["#langenfeld","langenfeld"],["#lasvegas","lasvegas"],["#lazu","lazu"],["#le-01","le-01"],["#le-04","le-04"],["#le-38","le-38"],["#le-69","le-69"],["#le-73","le-73"],["#le-74","le-74"],["#le03","le03"],["#le63","le63"],["#leafs","leafs"],["#leerdam","leerdam"],["#leeuwarden","leeuwarden"],["#leicester","leicester"],["#leichlingen","leichlingen"],["#leiden","leiden"],["#leiderdorp","leiderdorp"],["#leidschendam","leidschendam"],["#leine","leine"],["#leipzig","leipzig"],["#lekkerkerk","lekkerkerk"],["#lelystad","lelystad"],["#leu","leu"],["#leuck","leuck"],["#leusden","leusden"],["#leuven","leuven"],["#leverkusen","leverkusen"],["#lg","lg"],["#lgbtq","lgbtq"],["#lghs","lghs"],["#lichtenvoorde","lichtenvoorde"],["#liege","liege"],["#liemers","liemers"],["#lier","lier"],["#lierop","lierop"],["#lietuva","lietuva"],["#lima","lima"],["#limburg","limburg"],["#lincolnshire","lincolnshire"],["#linden","linden"],["#lindlar","lindlar"],["#linux","linux"],["#linz","linz"],["#lippstadt","lippstadt"],["#liq61","liq61"],["#lisbon","lisbon"],["#lisse","lisse"],["#lisserbroek","lisserbroek"],["#lk-stade","lk-stade"],["#lkgr","lkgr"],["#lkkg","lkkg"],["#llm","llm"],["#lo4life","lo4life"],["#local","local"],["#lochem","lochem"],["#lodz","lodz"],["#lodzkie","lodzkie"],["#lohmar","lohmar"],["#londen","londen"],["#london","london"],["#loosdrecht","loosdrecht"],["#lora","lora"],["#los","los"],["#losangeles","losangeles"],["#lowestoft","lowestoft"],["#loz","loz"],["#lp02","lp02"],["#lsu","lsu"],["#lsu-saints-talk","lsu-saints-talk"],["#ludwigsburg","ludwigsburg"],["#ludz","ludz"],["#luebeck","luebeck"],["#luedenscheid","luedenscheid"],["#lueneburg","lueneburg"],["#lux","lux"],["#luxembourg","luxembourg"],["#luzern","luzern"],["#lv","lv"],["#lwfm","lwfm"],["#lykjk","lykjk"],["#lyon","lyon"],["#lysa","lysa"],["#lzbot","lzbot"],["#lzham","lzham"],["#m4m","m4m"],["#m7syr","m7syr"],["#ma-hc","ma-hc"],["#maasland","maasland"],["#maassluis","maassluis"],["#maastricht-hl","maastricht-hl"],["#mac","mac"],["#macarthur","macarthur"],["#madison","madison"],["#madrid","madrid"],["#magdeburg","magdeburg"],["#mahlzeit","mahlzeit"],["#maidstone","maidstone"],["#main","main"],["#mainz","mainz"],["#maker","maker"],["#makerfaire","makerfaire"],["#makers","makers"],["#makerspace","makerspace"],["#malaysia","malaysia"],["#malden","malden"],["#manhattan","manhattan"],["#mani","Mani"],["#manila","manila"],["#mannheim","mannheim"],["#manx","manx"],["#mara","mara"],["#marc","marc"],["#mariahoeve","mariahoeve"],["#marin","marin"],["#marktplaats","marktplaats"],["#marlo","marlo"],["#marv","marv"],["#maschen","maschen"],["#mastodon","mastodon"],["#maui","maui"],["#maustag","maustag"],["#mayday","mayday"],["#mayes","mayes"],["#mayo","mayo"],["#maysmesh","maysmesh"],["#mbot","mbot"],["#mc","mc"],["#mc-radar","mc-radar"],["#mc-tisch","mc-tisch"],["#mc-treffen","mc-treffen"],["#mcb","mcb"],["#mce","mce"],["#mchf","mchf"],["#mclite","mclite"],["#mcmonday","mcmonday"],["#mcnl","mcnl"],["#mcradar","mcradar"],["#mdcl","mdcl"],["#me","me"],["#meddy","meddy"],["#medemblik","medemblik"],["#medianetwerk","medianetwerk"],["#medway","medway"],["#melbourne","melbourne"],["#memes","memes"],["#menno","menno"],["#menzis","menzis"],["#meow","meow"],["#meppel","meppel"],["#meraluna","meraluna"],["#meschede","meschede"],["#mesh","mesh"],["#mesh-ai","mesh-ai"],["#mesh-chess","mesh-chess"],["#meshai","meshai"],["#meshbot","meshbot"],["#meshbud","meshbud"],["#meshcafe","meshcafe"],["#meshcore","meshcore"],["#meshcore-at","meshcore-at"],["#meshcore-bot","meshcore-bot"],["#meshcore-de","meshcore-de"],["#meshcore-fr","meshcore-fr"],["#meshcore-nl","meshcore-nl"],["#meshcore-uk","meshcore-uk"],["#meshcorebot","meshcorebot"],["#meshcoremonday","meshcoremonday"],["#meshcorenetz","meshcorenetz"],["#meshcorepolska","meshcorepolska"],["#meshgrappen","meshgrappen"],["#meshmere","meshmere"],["#meshoe","meshoe"],["#meshtastic","meshtastic"],["#meshtechnik","meshtechnik"],["#meteo","meteo"],["#meteren","meteren"],["#metoo","metoo"],["#metz","metz"],["#mexico","mexico"],["#mhl","mhl"],["#miami","miami"],["#middelburg","middelburg"],["#middendelfland","middendelfland"],["#midlands","midlands"],["#midt-norge","midt-norge"],["#midwest","midwest"],["#mierlo","mierlo"],["#mijngroep","mijngroep"],["#mijnregio","mijnregio"],["#mijnstad","mijnstad"],["#milan","milan"],["#miltonkeynes","miltonkeynes"],["#minneapolis","minneapolis"],["#mirc","mirc"],["#miro","miro"],["#missing","missing"],["#mk","mk"],["#mkk","mkk"],["#mnot","mnot"],["#mod","mod"],["#moers","moers"],["#moes","Moes"],["#moin","moin"],["#mol","mol"],["#montags","montags"],["#montereybay","montereybay"],["#montfoort","montfoort"],["#montreal","montreal"],["#moscownews","moscownews"],["#mosel","mosel"],["#moto","moto"],["#motor","motor"],["#movies","movies"],["#mow","mow"],["#mrmcd","mrmcd"],["#ms","ms"],["#msc","msc"],["#mu-praha","mu-praha"],["#muc","muc"],["#muelheim","muelheim"],["#muenchen","muenchen"],["#muenster","muenster"],["#muensterland","muensterland"],["#multibyte","multibyte"],["#mumbai","mumbai"],["#muni","muni"],["#murrhardt","murrhardt"],["#music","music"],["#musik","musik"],["#mv","mv"],["#mvarc","mvarc"],["#n0fks","n0fks"],["#n16","n16"],["#n44","n44"],["#n61","n61"],["#n9ozg","n9ozg"],["#nachtcafe","nachtcafe"],["#nad","nad"],["#nairobi","nairobi"],["#nancy","nancy"],["#nantes","nantes"],["#nasa","nasa"],["#nashmesh","nashmesh"],["#nato","nato"],["#nbt","nbt"],["#nc","nc"],["#ndk","ndk"],["#neandertaler","neandertaler"],["#nec","nec"],["#nedap","nedap"],["#nederland","nederland"],["#nederlands","nederlands"],["#neo","neo"],["#nerd","nerd"],["#nerg","nerg"],["#net","net"],["#netherlands","netherlands"],["#netwerk","netwerk"],["#netzstatus","netzstatus"],["#neuss","neuss"],["#nevada","nevada"],["#newcastle","newcastle"],["#newiebot2300","newiebot2300"],["#news","news"],["#newyork","newyork"],["#newzealand","newzealand"],["#nfd","nfd"],["#nga","nga"],["#nhn","nhn"],["#ni","ni"],["#niederbayern","niederbayern"],["#niederkassel","niederkassel"],["#niederrhein","niederrhein"],["#niedersachsen","niedersachsen"],["#niels","niels"],["#nieuw-vennep","nieuw-vennep"],["#nieuwegein","nieuwegein"],["#nieuws","nieuws"],["#nigeria","nigeria"],["#nightowls","nightowls"],["#nijkerk","nijkerk"],["#nijmegen","nijmegen"],["#nijverdal","nijverdal"],["#nilmc","nilmc"],["#nimes","nimes"],["#nina","nina"],["#nis","nis"],["#nitra","nitra"],["#nixumesh","nixumesh"],["#nky","nky"],["#nl","nl"],["#nl-alert","nl-alert"],["#nl-arn","nl-arn"],["#nl-brd","nl-brd"],["#nl-dev","nl-dev"],["#nl-fl","nl-fl"],["#nl-ge","nl-ge"],["#nl-ge-ape","nl-ge-ape"],["#nl-ge-vrs","nl-ge-vrs"],["#nl-gtb-bs","nl-gtb-bs"],["#nl-hag","nl-hag"],["#nl-li","nl-li"],["#nl-nb","nl-nb"],["#nl-nh","nl-nh"],["#nl-noord","nl-noord"],["#nl-oost","nl-oost"],["#nl-ov","nl-ov"],["#nl-ov-dev","nl-ov-dev"],["#nl-ov-vrz","nl-ov-vrz"],["#nl-prio","nl-prio"],["#nl-public","nl-public"],["#nl-public-2","nl-public-2"],["#nl-rtm","nl-rtm"],["#nl-vr22","nl-vr22"],["#nl-west","nl-west"],["#nl-zh","nl-zh"],["#nl-zh-lid","nl-zh-lid"],["#nl-zuid","nl-zuid"],["#nl1","nl1"],["#nl2","nl2"],["#nlnog","nlnog"],["#nnmg","nnmg"],["#noc","noc"],["#nocal","nocal"],["#noct","noct"],["#node","node"],["#nodenet","nodenet"],["#nodes","nodes"],["#noe","noe"],["#noginsk","noginsk"],["#nok","nok"],["#nol","nol"],["#nom","nom"],["#noobs","noobs"],["#noodkanaal","noodkanaal"],["#noord","noord"],["#noord-holland","noord-holland"],["#noord-limburg","noord-limburg"],["#noordbrabant","noordbrabant"],["#noordholland","noordholland"],["#noordkop","noordkop"],["#nootdorp","nootdorp"],["#norcal","norcal"],["#norddeutschland","norddeutschland"],["#norderstedt","norderstedt"],["#nordharz","nordharz"],["#norf","norf"],["#norniron","norniron"],["#northbay","northbay"],["#northeast","northeast"],["#northwales","northwales"],["#northwest","northwest"],["#norway","norway"],["#notfunk","notfunk"],["#nottingham","nottingham"],["#nouvelle-aquitaine","nouvelle-aquitaine"],["#nov","nov"],["#nova","nova"],["#npn","npn"],["#nrl","nrl"],["#nrw","nrw"],["#ns","ns"],["#nsagov","nsagov"],["#nsfw","nsfw"],["#nsk","nsk"],["#nsw","nsw"],["#nuenen","nuenen"],["#nuernberg","nuernberg"],["#nuertingen","nuertingen"],["#null","null"],["#nurds","nurds"],["#nw","nw"],["#nyc","nyc"],["#nycmesh","nycmesh"],["#nz","nz"],["#oakland","oakland"],["#oarc","oarc"],["#obel","obel"],["#oberbayern","oberbayern"],["#oberberg","oberberg"],["#oberfranken","oberfranken"],["#oberhausen","oberhausen"],["#obllx","obllx"],["#obninsk","obninsk"],["#ocra","ocra"],["#odido","odido"],["#odivelas","odivelas"],["#odpad","odpad"],["#oe8","oe8"],["#oederan","oederan"],["#oegstgeest","oegstgeest"],["#oersoep","oersoep"],["#oestjylland","oestjylland"],["#offband","offband"],["#offenburg","offenburg"],["#offgrid","offgrid"],["#offtopic","offtopic"],["#ohiosports","ohiosports"],["#oirschot","oirschot"],["#oktoberfest","oktoberfest"],["#olawa","olawa"],["#oldeholtpade","oldeholtpade"],["#olpe","olpe"],["#olsztyn","olsztyn"],["#olybot","olybot"],["#olympia","olympia"],["#on0vw","on0vw"],["#onmesh","onmesh"],["#ooe","ooe"],["#oostende","oostende"],["#oostzaan","oostzaan"],["#openbaar","openbaar"],["#openhouse","openhouse"],["#opensource","opensource"],["#opr","opr"],["#ops","ops"],["#oresund","oresund"],["#orka","orka"],["#orlando","orlando"],["#ortenau","ortenau"],["#os3","os3"],["#oslo","oslo"],["#osnabrueck","osnabrueck"],["#oss","oss"],["#ost","ost"],["#ostbelgien","ostbelgien"],["#ostfriesland","ostfriesland"],["#otp","otp"],["#otter","otter"],["#ouderkerk","ouderkerk"],["#ourem","ourem"],["#outdoors","outdoors"],["#outofscope","outofscope"],["#ov","ov"],["#overath","overath"],["#overijssel","overijssel"],["#owen","owen"],["#owl","owl"],["#p","p"],["#p09","p09"],["#p2000","p2000"],["#p2000-zl","p2000-zl"],["#p53","p53"],["#pa0ayx","pa0ayx"],["#pa3ang","pa3ang"],["#paca","paca"],["#pacnw","pacnw"],["#paderborn","paderborn"],["#pamina","pamina"],["#papa","papa"],["#papasys","papasys"],["#papendrecht","papendrecht"],["#paris","paris"],["#party","party"],["#passau","passau"],["#path","path"],["#path2ramona","path2ramona"],["#pau","pau"],["#pbo","pbo"],["#pce","pce"],["#pcgc","pcgc"],["#pd0kmd","pd0kmd"],["#pd2v","pd2v"],["#pd7lj","pd7lj"],["#pdbmd","pdbmd"],["#pds","pds"],["#pdx","pdx"],["#pdx-bot","pdx-bot"],["#peace","peace"],["#pecwx","pecwx"],["#peep","peep"],["#pegel","pegel"],["#peine","peine"],["#peninsula","peninsula"],["#peo","peo"],["#peru","peru"],["#petrageil","petrageil"],["#pets","pets"],["#pfalz","pfalz"],["#pforzheim","pforzheim"],["#pg540","pg540"],["#philadelphia","philadelphia"],["#philippines","philippines"],["#philly","philly"],["#phoenix","phoenix"],["#pi1f","pi1f"],["#pi2dev","pi2dev"],["#pi2ldn","pi2ldn"],["#pi4cc","pi4cc"],["#pi4fld","pi4fld"],["#pi4hm","pi4hm"],["#pi4raz","pi4raz"],["#pi4utr","pi4utr"],["#pi6mep","pi6mep"],["#picobello","picobello"],["#pierce","pierce"],["#ping","ping"],["#ping-bw","ping-bw"],["#ping-pong","ping-pong"],["#pingbot","pingbot"],["#pingpong","pingpong"],["#pinneberg","pinneberg"],["#pkp","pkp"],["#pl","pl"],["#pl-ds","pl-ds"],["#plano333","plano333"],["#plovdiv","plovdiv"],["#plovdivbot","plovdivbot"],["#plq","plq"],["#pltn","pltn"],["#plzen","plzen"],["#pm","pm"],["#pmd-bot","pmd-bot"],["#pmr446","pmr446"],["#pnf","pnf"],["#pnw","pnw"],["#pnwd","pnwd"],["#pocrg","pocrg"],["#pokemon","pokemon"],["#poland","poland"],["#polderprikker","polderprikker"],["#politics","politics"],["#politie","politie"],["#politik","politik"],["#polska","polska"],["#pong","pong"],["#porn","porn"],["#portcamargue","portcamargue"],["#portland","portland"],["#porto","porto"],["#portugal","portugal"],["#porz","porz"],["#pota","pota"],["#potato","potato"],["#pouet","pouet"],["#poz","poz"],["#pp","pp"],["#ppd","ppd"],["#ppke","ppke"],["#pr0n","pr0n"],["#pra","pra"],["#prague","prague"],["#praha","praha"],["#prepper","prepper"],["#preppers","preppers"],["#prepping","prepping"],["#preset-test","preset-test"],["#pride","pride"],["#prikbord","prikbord"],["#prikbord-overijssel","prikbord-overijssel"],["#prikbord-vriezenveen","prikbord-vriezenveen"],["#primary","primary"],["#prime","prime"],["#privat","privat"],["#private","private"],["#prive","prive"],["#privetestkanaal","privetestkanaal"],["#programming","programming"],["#prove","prove"],["#prut","prut"],["#prutser","prutser"],["#prvavp","prvavp"],["#psj","psj"],["#psrg","psrg"],["#pt","pt"],["#public","public"],["#publiek","publiek"],["#publik","publik"],["#pukkelpop","pukkelpop"],["#pulawy","pulawy"],["#purmerend","purmerend"],["#putyourspamhere","putyourspamhere"],["#puz","puz"],["#pwl","pwl"],["#q03","q03"],["#ql9y3f","ql9y3f"],["#qrv","qrv"],["#queens","queens"],["#queer","queer"],["#r-200","r-200"],["#ra","ra"],["#raalte","raalte"],["#radar","radar"],["#radio","radio"],["#radio-zend-amateurs","radio-zend-amateurs"],["#radioxford","radioxford"],["#radsr","radsr"],["#ramada","ramada"],["#random","random"],["#randstad","randstad"],["#ranz","ranz"],["#raspberry","raspberry"],["#rave","rave"],["#raves","raves"],["#rbit","rbit"],["#rbk","rbk"],["#rc","rc"],["#rdu","rdu"],["#reading","reading"],["#redditch-hams","redditch-hams"],["#redenen","redenen"],["#rees","rees"],["#refo","refo"],["#reg-test","reg-test"],["#region-muc","region-muc"],["#regions","regions"],["#rein","rein"],["#remoteterm","remoteterm"],["#renkum","renkum"],["#rennsteig","rennsteig"],["#repeat","repeat"],["#repeater","repeater"],["#repeater-testing","repeater-testing"],["#repeaters","repeaters"],["#rescue","rescue"],["#resko","resko"],["#reticulum","reticulum"],["#retie","retie"],["#retrochat","retrochat"],["#reutlingen","reutlingen"],["#rezza","rezza"],["#rfdx","rfdx"],["#rfu","rfu"],["#rhein-erft-kreis","rhein-erft-kreis"],["#rhein-main","rhein-main"],["#rhein-neckar","rhein-neckar"],["#rheinberg","rheinberg"],["#rheinhessen","rheinhessen"],["#rheinland","rheinland"],["#rhoen","rhoen"],["#rijnmond","rijnmond"],["#riotfest","riotfest"],["#rkn","rkn"],["#rkw","rkw"],["#rlp","rlp"],["#rmk","rmk"],["#rns","rns"],["#ro","ro"],["#ro-if","ro-if"],["#roanokeva","roanokeva"],["#robot","robot"],["#roc","roc"],["#rochdale","rochdale"],["#rochester","rochester"],["#rockanje","rockanje"],["#roe","roe"],["#roermond","Roermond"],["#romandie","romandie"],["#romania","romania"],["#romd","romd"],["#rome","rome"],["#roosendaal","Roosendaal"],["#rosenheim","rosenheim"],["#rosmalen","rosmalen"],["#rossendale","rossendale"],["#rotest","rotest"],["#rotterdam","rotterdam"],["#rozenburg","rozenburg"],["#rpadmins","rpadmins"],["#rr05","rr05"],["#rrp","rrp"],["#rrtest","rrtest"],["#rsk","rsk"],["#rt","rt"],["#rtl","rtl"],["#rtl2","rtl2"],["#rtm","rtm"],["#ruche","ruche"],["#rude","rude"],["#ruhrgebiet","ruhrgebiet"],["#ruse","ruse"],["#russian","russian"],["#rutesheim","rutesheim"],["#rwe","rwe"],["#rye","rye"],["#ryptsjerk","ryptsjerk"],["#rzal","Rzal"],["#rzb","rzb"],["#s-hertogenbosch","s-hertogenbosch"],["#s05","s05"],["#s62","s62"],["#sa","sa"],["#saar","saar"],["#saarland","saarland"],["#saarlorlux","saarlorlux"],["#sabot","sabot"],["#sacramento","sacramento"],["#sage","sage"],["#salem","salem"],["#salland","salland"],["#sandiego","sandiego"],["#sanjose","sanjose"],["#santiago","santiago"],["#sar","sar"],["#sas2j","sas2j"],["#sauerland","sauerland"],["#sbh","sbh"],["#schach","schach"],["#schagen","schagen"],["#schipluiden","schipluiden"],["#schoeppenstedt","schoeppenstedt"],["#schwaebischhall","schwaebischhall"],["#schwanewede","schwanewede"],["#schwurbel","schwurbel"],["#scmesh","scmesh"],["#sco","sco"],["#scope","scope"],["#scotland","scotland"],["#scout","scout"],["#scouting","scouting"],["#sda","sda"],["#se-wa","se-wa"],["#se13","se13"],["#sea","sea"],["#seabikes","seabikes"],["#seahawks","seahawks"],["#seattle","seattle"],["#secondary","secondary"],["#secret","secret"],["#security","security"],["#seetal1ag1lu","seetal1ag1lu"],["#seevetal","seevetal"],["#seinhorst","seinhorst"],["#seks","seks"],["#selb","selb"],["#sensemakers","sensemakers"],["#seoul","seoul"],["#serbia","serbia"],["#server","server"],["#setubal","setubal"],["#severin","severin"],["#sex","sex"],["#sf","sf"],["#sfmesh","sfmesh"],["#sfo","sfo"],["#sfsacbridge","sfsacbridge"],["#sfv","sfv"],["#sge","sge"],["#sh","sh"],["#shd","shd"],["#sheffield","sheffield"],["#shelter","shelter"],["#shepparton","shepparton"],["#shit","shit"],["#shk","shk"],["#shrek","shrek"],["#shtf","shtf"],["#si","si"],["#si-test","si-test"],["#siebengebirge","siebengebirge"],["#siegburg","siegburg"],["#siegen","siegen"],["#silence","silence"],["#singapore","singapore"],["#sion","sion"],["#sirg","sirg"],["#siscd","siscd"],["#skanderborg","skanderborg"],["#skane","skane"],["#sky","sky"],["#skywarn","skywarn"],["#slash","slash"],["#slask","slask"],["#sliedrecht","sliedrecht"],["#slo","slo"],["#slovakia","slovakia"],["#slovenija","slovenija"],["#sn","sn"],["#sncf","sncf"],["#snoco","snoco"],["#snohomesh","snohomesh"],["#socal","socal"],["#socalalert","socalalert"],["#socalmesh","socalmesh"],["#socalsota","socalsota"],["#soest","soest"],["#soesterberg","soesterberg"],["#sofia","sofia"],["#sok","sok"],["#solar","solar"],["#solent","solent"],["#somerset","somerset"],["#somerset-swsw","somerset-swsw"],["#sondy","sondy"],["#sop","sop"],["#sos","sos"],["#sota","sota"],["#sounders","sounders"],["#southafrica","southafrica"],["#southbay","southbay"],["#southcoast","southcoast"],["#southeast","southeast"],["#southwest","southwest"],["#sp3","sp3"],["#space","space"],["#spacex","spacex"],["#spain","spain"],["#spam","spam"],["#spijkenisse","spijkenisse"],["#spinne","spinne"],["#spire","spire"],["#spoileralert","spoileralert"],["#sport","sport"],["#sports","sports"],["#sportscores","sportscores"],["#spravy","spravy"],["#sq","sq"],["#sq3tm","sq3tm"],["#sr","sr"],["#srarc","srarc"],["#srbija","srbija"],["#ssi","ssi"],["#st","st"],["#sta","sta"],["#stad","stad"],["#stadskanaal","stadskanaal"],["#starcraft","starcraft"],["#starcross","starcross"],["#stats","stats"],["#stedendriehoek","stedendriehoek"],["#steenwijk","steenwijk"],["#steffan","steffan"],["#stiens","stiens"],["#stk","stk"],["#stlouis","stlouis"],["#stm","stm"],["#stmk","stmk"],["#stneots","stneots"],["#stockholm","stockholm"],["#storm","storm"],["#stuttgart","stuttgart"],["#stw","stw"],["#styrum","styrum"],["#suedbaden","suedbaden"],["#suffolk","suffolk"],["#suisse","suisse"],["#suisse-romande","suisse-romande"],["#sumas","sumas"],["#sun","sun"],["#sup","sup"],["#surrey","surrey"],["#survival","survival"],["#sussex","sussex"],["#sux35","sux35"],["#svao","svao"],["#sverige","sverige"],["#sweden","sweden"],["#swindon","swindon"],["#switzerland","switzerland"],["#swk","swk"],["#swsw","swsw"],["#swva","swva"],["#sydney","sydney"],["#szao","szao"],["#szer","szer"],["#t","t"],["#t123","t123"],["#t13","t13"],["#t7pl8h","t7pl8h"],["#t8r3j","t8r3j"],["#tacobot","tacobot"],["#tacoma","tacoma"],["#tagteam","tagteam"],["#taipei","taipei"],["#taiwan","taiwan"],["#tampa","tampa"],["#tartu","tartu"],["#taubertal","taubertal"],["#taucha","taucha"],["#taunus","taunus"],["#tbarc","tbarc"],["#tcp","tcp"],["#tcpbridge","tcpbridge"],["#tdf","tdf"],["#team","team"],["#tech","tech"],["#technic","technic"],["#techniek","techniek"],["#technique","technique"],["#tedl8","tedl8"],["#tenntalk","tenntalk"],["#teplotaveskleniku","teplotaveskleniku"],["#terschelling","terschelling"],["#tesla","tesla"],["#test","test"],["#test-1","test-1"],["#test-bfc","test-bfc"],["#test-bw","test-bw"],["#test2","test2"],["#test4","test4"],["#test7","test7"],["#testbfc","testbfc"],["#teste","teste"],["#testes","testes"],["#testi","testi"],["#testing","testing"],["#testkanal","testkanal"],["#testn","testn"],["#testnoord","testnoord"],["#testrc","testrc"],["#tests","tests"],["#testtest","testtest"],["#teszt","teszt"],["#teufelsberg","teufelsberg"],["#texas","texas"],["#texel","texel"],["#tfc","tfc"],["#tfs","tfs"],["#th","th"],["#thailand","thailand"],["#thb","thb"],["#thegoodplace","thegoodplace"],["#thenorf","thenorf"],["#thijs","thijs"],["#thjg","thjg"],["#thuis","thuis"],["#thun","thun"],["#thw","thw"],["#tiel","tiel"],["#tilburg","tilburg"],["#tilly","tilly"],["#timisoara","timisoara"],["#tipp","tipp"],["#tki","tki"],["#tloo","tloo"],["#tmin","tmin"],["#tmprepper","tmprepper"],["#tn","tn"],["#tn-east","tn-east"],["#tn-hawkins","tn-hawkins"],["#tn-middle","tn-middle"],["#tn-wx","tn-wx"],["#tnc26","tnc26"],["#tno","tno"],["#tokyo","tokyo"],["#toronto","toronto"],["#torun","torun"],["#tota","tota"],["#toulouse","toulouse"],["#tpr","tpr"],["#traffic","traffic"],["#trail","trail"],["#translink","translink"],["#tricities","tricities"],["#trier","trier"],["#trondelag","trondelag"],["#trondheim","trondheim"],["#trst","trst"],["#trv","trv"],["#tsgdw","tsgdw"],["#tsunami","tsunami"],["#tt2","tt2"],["#tth-test","tth-test"],["#ttm","ttm"],["#tucson","tucson"],["#tuebingen","tuebingen"],["#tvtorenmierlo","tvtorenmierlo"],["#tweakers","tweakers"],["#tweakersmeshcore","tweakersmeshcore"],["#twente","twente"],["#txl","txl"],["#tz","tz"],["#u2dsi","u2dsi"],["#u3a","u3a"],["#uao","uao"],["#ubc","ubc"],["#ubot","ubot"],["#ucf5s","ucf5s"],["#uetersen","uetersen"],["#uitdagingen","uitdagingen"],["#ujazdbot","ujazdbot"],["#uk","uk"],["#ukmeshtest","ukmeshtest"],["#ukpn","ukpn"],["#uksnow","uksnow"],["#ulm","ulm"],["#ulu","ulu"],["#unix","unix"],["#unknown","unknown"],["#unna","unna"],["#upallnight","upallnight"],["#uplate","uplate"],["#urfahr-umgebung","urfahr-umgebung"],["#urlaub","urlaub"],["#us","us"],["#us-ga","us-ga"],["#user1","user1"],["#uslar","uslar"],["#utrecht","utrecht"],["#utrechtseheuvelrug","utrechtseheuvelrug"],["#uvao","uvao"],["#uwmej","uwmej"],["#uzao","uzao"],["#va","va"],["#valkenswaard","valkenswaard"],["#valleibot","valleibot"],["#valleirug","valleirug"],["#vancouver","vancouver"],["#vao","vao"],["#var","var"],["#varc","varc"],["#vaxjo","vaxjo"],["#vbg","vbg"],["#vcfmw","vcfmw"],["#vdq7a","vdq7a"],["#ve7lse-bot","ve7lse-bot"],["#veenendaal","veenendaal"],["#vegan","vegan"],["#vegas","vegas"],["#velbert","velbert"],["#velo","velo"],["#venhuizen","venhuizen"],["#venlo","venlo"],["#venray","venray"],["#vereinsheim","vereinsheim"],["#verkehr","verkehr"],["#veron","veron"],["#versuch","versuch"],["#veszhelyzet","veszhelyzet"],["#veteranen","veteranen"],["#vhf5","vhf5"],["#vhtlhy","vhtlhy"],["#vic","vic"],["#vice-versa","vice-versa"],["#vice-versa-34","vice-versa-34"],["#vie","vie"],["#vienna","vienna"],["#vietnam","vietnam"],["#vihti","vihti"],["#viraalit","viraalit"],["#vk","vk"],["#vlaanderen","vlaanderen"],["#vlaardingen","vlaardingen"],["#vleesboek","vleesboek"],["#vleuten","vleuten"],["#vlissingen","vlissingen"],["#vlk","vlk"],["#vlk-alerts","vlk-alerts"],["#volcano","volcano"],["#voorburg","voorburg"],["#voorhout","voorhout"],["#voorne","voorne"],["#voorne-putten","voorne-putten"],["#voorneputten","voorneputten"],["#voorschoten","Voorschoten"],["#voorthuizen","voorthuizen"],["#vpc","Vpc"],["#vpk","vpk"],["#vpn","vpn"],["#vratsa","vratsa"],["#vratsabot","vratsabot"],["#vrbot","vrbot"],["#vriezenveen","vriezenveen"],["#vrnhn","vrnhn"],["#vs","vs"],["#vta","vta"],["#vtipy","vtipy"],["#vught","vught"],["#vysd-x","vysd-x"],["#w5yd","w5yd"],["#w7dk","w7dk"],["#w8ara","w8ara"],["#waadhoeke","Waadhoeke"],["#wabbithunt","wabbithunt"],["#wacken","wacken"],["#wada","wada"],["#wadamesh","wadamesh"],["#wadameshchannel","wadameshchannel"],["#waddinxveen","waddinxveen"],["#waf","waf"],["#wageningen","wageningen"],["#wakefield","wakefield"],["#walcheren","walcheren"],["#waldkirchen","waldkirchen"],["#waldmesh","waldmesh"],["#wales","wales"],["#walesandwest","walesandwest"],["#walesandwest-chat","walesandwest-chat"],["#walesandwest-test","walesandwest-test"],["#wallonie","wallonie"],["#wallonie-fr","wallonie-fr"],["#wandelenmetdehond","wandelenmetdehond"],["#wardrive","wardrive"],["#wardriving","wardriving"],["#warn-pi","warn-pi"],["#warnings","warnings"],["#warnpi","warnpi"],["#warntag2026","warntag2026"],["#warnung","warnung"],["#warsaw","warsaw"],["#washingtondc","washingtondc"],["#wasma","wasma"],["#wassenaar","wassenaar"],["#watchduty","watchduty"],["#wawx","wawx"],["#wcars","wcars"],["#weather","weather"],["#wecg","wecg"],["#wedel","wedel"],["#wedemark","wedemark"],["#weed","weed"],["#weer","weer"],["#weerbaarheid","weerbaarheid"],["#wehl","wehl"],["#weimar","weimar"],["#wellington","wellington"],["#weserbergland","weserbergland"],["#west","west"],["#west-friesland","west-friesland"],["#west-terschelling","west-terschelling"],["#westbetuwe","westbetuwe"],["#westbrabant","westbrabant"],["#westerwald","westerwald"],["#westfriesland","westfriesland"],["#westland","westland"],["#westseattle","westseattle"],["#westsussex","westsussex"],["#westterschelling","westterschelling"],["#wetter","wetter"],["#wetter-simmering","wetter-simmering"],["#wetterau","wetterau"],["#wezep","wezep"],["#wf","wf"],["#wfmesh","wfmesh"],["#whitesox","whitesox"],["#whm","whm"],["#wicklow","wicklow"],["#wien","wien"],["#wierden","wierden"],["#wilsg","wilsg"],["#winning","winning"],["#winterthur","winterthur"],["#witze","witze"],["#wj","wj"],["#wk26","wk26"],["#wlkp","wlkp"],["#wnc","wnc"],["#wny","wny"],["#woerden","woerden"],["#woerth-am-rhein","woerth-am-rhein"],["#woid","woid"],["#wordle","wordle"],["#world","world"],["#worldcup","worldcup"],["#worms","worms"],["#wrc","wrc"],["#wroc-tech","wroc-tech"],["#wroclaw","wroclaw"],["#wsf","wsf"],["#wsm","wsm"],["#wte","wte"],["#wuelfrath","wuelfrath"],["#wuppertal","wuppertal"],["#wurst","wurst"],["#wvect","wvect"],["#wvl","wvl"],["#wvmesh","wvmesh"],["#wx","wx"],["#wx-tc","wx-tc"],["#wx-ww","wx-ww"],["#wynental","wynental"],["#wyse","wyse"],["#xaz2c","xaz2c"],["#xbike","xbike"],["#xebia","xebia"],["#xgme","xgme"],["#xr","xr"],["#xrwf","xrwf"],["#xxvp1","xxvp1"],["#xxx1","xxx1"],["#xxxx","xxxx"],["#xyzzy","xyzzy"],["#y07","y07"],["#y21","y21"],["#y259g","y259g"],["#y2sv6","y2sv6"],["#yamco","yamco"],["#ycv-wx","ycv-wx"],["#ykw6k","ykw6k"],["#ymrc","ymrc"],["#ynomy","ynomy"],["#yo","yo"],["#yorkshire","yorkshire"],["#yorkshirenet","yorkshirenet"],["#ypenburg","ypenburg"],["#yug","yug"],["#yyc","yyc"],["#zaandam","zaandam"],["#zaanstreek-waterland","zaanstreek-waterland"],["#zachod","zachod"],["#zak","zak"],["#zandbak","zandbak"],["#zandvoort","Zandvoort"],["#zdf","zdf"],["#zdravice","zdravice"],["#zeeland","zeeland"],["#zeist","zeist"],["#zelhem","zelhem"],["#zendamateurs","zendamateurs"],["#zero","zero"],["#zevenaar","zevenaar"],["#zgora","zgora"],["#zgz","zgz"],["#zirndorf","zirndorf"],["#zkynj","zkynj"],["#zoetermeer","zoetermeer"],["#zoeterwoude","zoeterwoude"],["#zork","zork"],["#ztay","ztay"],["#zug","zug"],["#zuid-holland","zuid-holland"],["#zuidholland","zuidholland"],["#zurich","zurich"],["#zutphen","zutphen"],["#zwickau","zwickau"],["#zwijndrecht","zwijndrecht"],["#zwolle","zwolle"],["#zxy","zxy"],["#zzz","zzz"]],"no":[["#baerum","Bærum municipality example channel from the Norwegian MeshCore configurator docs"],["#midt-norge","Central Norway (Midt-Norge) regional channel, live on EU MeshCore analyzer"],["#norge","Norge"],["#oslo","Oslo channel, live on EU MeshCore analyzer"],["#ostlandet","Østlandet (Eastern Norway) example regional channel from the Norwegian MeshCore configurator docs"],["#trondelag","Trøndelag regional channel, live on EU MeshCore analyzer"],["#trondheim","Trondheim channel, live on EU MeshCore analyzer"]],"nz":[["#alerts","Notices relevant to the mesh community."],["#emergency","Emergency communications."],["#ham","Ham radio discussion."],["#homesteading","Homesteading-related topics."],["#jokes","Light-hearted, appropriate conversation."],["#quakealerts","NZ-wide earthquake notifications from GeoNet."],["#testing","Connection testing and bots; send !bot to discover reachable bots (akl, hlz, wre, tga)."],["#tramping","Hiking and tramping conversation."],["#weather","Weather reports and warnings."],["#wlg-marine","Wellington marine forecasts, tides, sea temperature (5am & 12pm daily)."],["#wlg-weather","Wellington, Kapiti, Blenheim forecasts (6am & 7pm) plus Metservice alerts."]],"pa":[["#qso-it9jzr","Qso It9jzr"]],"ph":[["#sosro","Sosro"]],"pk":[["#gameover","Gameover"]],"pl":[["#555","555"],["#abt","Abt"],["#adr","Adr"],["#aicore","Aicore"],["#alertmpk","Alertmpk"],["#bot","Connectivity test channel handled by bots"],["#bot-mazowsze","Bot Mazowsze"],["#bydgoszcz","Bydgoszcz regional channel"],["#darlowo","Darlowo"],["#dolnoslaskie","Dolnoslaskie (Lower Silesia) regional channel"],["#ds-test","Dolnoslaskie region connectivity test channel"],["#elblag","Elblag"],["#gdansk","Gdansk"],["#gielda","Gielda"],["#gliwice","Gliwice"],["#gorzow","Gorzow"],["#hamradio","Amateur radio discussion channel"],["#imgw","Imgw"],["#jarocin","Jarocin"],["#jcp","Jcp"],["#kasia","Kasia"],["#kg","Kg"],["#kielce","Kielce"],["#kobylka","Kobylka"],["#kocie","Kocie"],["#konstrukcje","Konstrukcje"],["#krakow","Krakow"],["#krasnik","Krasnik"],["#legnica","Legnica regional channel"],["#lodzkie","Lodzkie regional channel"],["#lubelskie","Lubelskie"],["#lublin","Lublin"],["#lzbox","Lzbox"],["#mazowsze","Mazowsze"],["#mielec","Mielec"],["#misie","Misie"],["#my","My"],["#nauka","Nauka"],["#opole","Opole"],["#ostrowiec","Ostrowiec"],["#pin","Pin"],["#podkarpackie","Podkarpackie"],["#pogoda","Pogoda"],["#polityka","Polityka"],["#polska","Dedicated channel for Polish-language discussions, commonly used network-wide"],["#pomorskie","Pomorskie"],["#prepersi","Prepersi"],["#prepper-bielany","Prepper Bielany"],["#radom","Radom"],["#ravek","Ravek"],["#red","Red"],["#rypin","Rypin"],["#rzeszow","Rzeszow"],["#samolotykn","Samolotykn"],["#sci","Sci"],["#sps","Sps"],["#sq6cys","Sq6cys"],["#swd","Swd"],["#swidnica","Swidnica"],["#swietokrzyskie","Swietokrzyskie"],["#tarnow","Tarnow"],["#tech","Technical discussion channel"],["#teobot","Teobot"],["#test","Connectivity test channel, expect acks from other people"],["#testy","Testy"],["#trojmiasto","Trojmiasto"],["#turek","Turek"],["#walbrzych","Walbrzych"],["#warszawa","Warszawa"],["#wirek","Wirek"],["#wlkp","Wielkopolska regional channel"],["#wola","Wola"],["#wolomin","Wolomin"],["#wroc-tech","Technical matters concerning the MeshCore network in Wroclaw"],["#wroclaw","Wroclaw regional channel"],["#yabu","Yabu"],["#zachod","Western Poland regional channel"],["#zrnf","Zrnf"],["#zywiec","Zywiec"]],"pt":[["#acores","Açores PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#alentejo","Alentejo PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#aveiro","Aveiro PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#beja","Beja PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#braga","Braga PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#braganca","Bragança PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#cartaxo2026","Cartaxo2026"],["#castelobranco","Castelo Branco PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#coimbra","Coimbra PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#csy","A bot channel"],["#evora","Evora PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#faro","Faro PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#freemeshcore","Freemeshcore"],["#guarda","Guarda PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#leiria","Leiria PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#lisboa","Lisboa PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#mad","Mad"],["#madeira","Madeira PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#mafra","Mafra"],["#meshcore","MeshCore dedicated topic channel"],["#norte","Norte"],["#ping","The Pingbot is a microservice in the MeshCore ecosystem that automatically responds to ping commands on the mesh network, use .ping | !ping | 8ping | 4ping "],["#plano333","https://www.meshcore.pt/en/projects/plano333"],["#portalegre","Portalegre PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#porto","Porto PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#portugal","PT nation wide channel"],["#pt-porto","Pt Porto"],["#publico","Publico"],["#santarem","Santarem PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#scera","Scera"],["#setubal","Setubal PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#tempo","Tempo"],["#testes","A test channel"],["#vianadocastelo","Viana do Castelo PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#vilareal","Vila Real PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"],["#viseu","Viseu PT region channel, https://www.meshcore.pt/en/docs/articles/channels-and-services"]],"ro":[["#112","Reserved for genuine emergencies and priority communications"],["#banat","Regional channel for Banat, local coordination and coverage tests"],["#btest","Regional test channel for Bucuresti, no general traffic"],["#bucuresti","Discussions and coordination for Bucuresti and the metropolitan area"],["#bv-cv","Bv Cv"],["#craiova","Local channel for Craiova, Dolj and regional links in the area"],["#dx","Distance reports, propagation, links between cities and coverage tests"],["#hbo","Hbo"],["#jokes","Jokes and relaxed conversation, separate from operational channels"],["#mesh-links","Mesh Links"],["#neamt","Neamt"],["#radioamatori-yo","Discussion space for radio amateurs with YO callsigns and technical experiments"],["#resita","Resita"],["#retrodevices","Retrodevices"],["#romania","National channel for useful discussions, announcements and coordination between zones"],["#rotest","National tests, pings and configuration checks without noise on general"]],"ru":[["#1212","1212"],["#anekdot","Anekdot"],["#connection","Connection"],["#ping-bot","Ping Bot"],["#pxbot","Pxbot"],["#song","Song"],["#tlt","Tlt"],["#uvb76","Uvb76"],["#volgaalert","Volgaalert"]],"sco":[["#central","Central Scotland regional channel, scope cen, proposed"],["#dundee","Dundee area local channel, scope dun, proposed"],["#edinburgh","City channel for Edinburgh, Scotland, observed on ScotMesh network analyzer"],["#falkirk","Falkirk area local channel, scope fal, proposed"],["#fife","Regional channel for Fife, Scotland, observed on ScotMesh network analyzer"],["#glasgow","Glasgow area local channel, scope gla, proposed"],["#perth","Perth area local channel, scope per, proposed"],["#scotland","Primary Scottish MeshCore channel, scope sco, run by ScotMesh"],["#tayside","Tayside regional channel, scope tay, proposed"],["#traffic","Scottish road traffic updates (ScotBot), e.g. Fife bridge closures"]],"se":[["#elva","Elva"],["#falun","Falun"],["#goteborg","Gothenburg (Göteborg) channel"],["#greve","Greve"],["#halland","Halland"],["#hallstahammar","Hallstahammar"],["#helsingborg","Helsingborg channel"],["#jonkoping","Jönköping channel"],["#kaj","Kaj"],["#kalmar","Kalmar channel"],["#kalmar-weather","Kalmar Weather"],["#kalmar-wx","Kalmar Wx"],["#kungsbacka","Kungsbacka channel"],["#linkoping","Linköping channel"],["#moderskeppet","Moderskeppet"],["#nykoping","Nyköping channel"],["#nykoping-info","Nykoping Info"],["#orebro","Örebro channel"],["#se","Se"],["#se12","se12"],["#se20public","Se20public"],["#se20utbyggnad","Se20utbyggnad"],["#sjuharad","Sjuharad"],["#sk7rn","Sk7rn"],["#sm7gxq-wx","Sm7gxq Wx"],["#stockholm","Stockholm channel, live on Swedish/Nordic MeshCore analyzer (meshat.se)"],["#sverige","National Swedish channel (alt. name)"],["#sweden","National Swedish channel"],["#test-jkg","Test Jkg"],["#text-tv","Text Tv"],["#varmland","Varmland"],["#vaxnet-bot","Vaxnet Bot"],["#vxo","Vxo"],["#vxo-bot","Vxo Bot"]],"si":[["#idrija","Idrija"],["#si-bot","Si Bot"],["#slovenija","Official Slovenian MeshCore community channel to share, chat, learn and help one another"]],"sk":[["#alerts","Weather warnings, storm radar, radiation, earthquakes"],["#bgld7","Bgld7"],["#bratislava","Bratislava area"],["#kosice","Kosice area"],["#labhier","Labhier"],["#liptov","Liptov"],["#nitra","Nitra area"],["#noe7","Noe7"],["#poprad","Poprad area"],["#presov","Presov area"],["#prievidza","Prievidza area"],["#sarisskemichalany","Sarisskemichalany"],["#senec","Senec"],["#slovakia","Slovak national hashtag channel"],["#stred","Stred"],["#techinfo","Techinfo"],["#turiec","Martin, Turcianske Teplice, and Vrutky areas"],["#vienna7","Vienna7"],["#vychod","Eastern Slovakia region"],["#zahori","Zahori"],["#zapad","Zapad"],["#zilina","Zilina area"],["#zvolen","Zvolen area"]],"us":[["#123bot","123bot"],["#2600","Hacker culture channel on RDUMesh."],["#3dprinting","Chat all things 3D printing (West Coast Mesh)."],["#420","Cannabis discussion channel (CascadiaMesh)."],["#95033","Santa Cruz Mountains local chat."],["#abdl","ABDL community chat and discussion (CascadiaMesh)."],["#aihomer","Aihomer"],["#airs","Airs"],["#alabama","Alabama"],["#alameda","Alameda Island local chat (Bay Area)."],["#alert","Network-wide alerts and urgent communications (Bay Area)."],["#anf-incidents","Anf Incidents"],["#apex","Apex, NC local channel (RDUMesh)."],["#astrophotography","Astrophotography discussion (CascadiaMesh)."],["#atheist","Atheist, agnostic and secular discussion (CascadiaMesh)."],["#aviation","Chat all things planes and aviation (West Coast Mesh)."],["#bcares","Bcares"],["#beaconhill","Beacon Hill neighborhood channel, Seattle (CascadiaMesh)."],["#bears","Chicago Bears discussion (Chicagoland Mesh)."],["#bham","Bellingham, WA chat (CascadiaMesh)."],["#bham-bot","Bham Bot"],["#billybot","Billybot"],["#birding","Bird watching chat (CascadiaMesh)."],["#bitcoin","Bitcoin and cryptocurrency discussion (CascadiaMesh)."],["#blackhawks","Chicago Blackhawks discussion (Chicagoland Mesh)."],["#bmx","Bmx"],["#boating","Boating, sailing, cruising discussion (CascadiaMesh)."],["#bookclub","Share what you're reading: recommendations, reviews (Bay Area)."],["#books","Book discussion channel (CascadiaMesh)."],["#bot","PugetMesh bot channel (Puget Sound, WA)"],["#bot-bham","Bot testing, diagnostics and bot-related chat in Bellingham, WA."],["#bot-eug","Testing bot for Eugene, OR (CascadiaMesh)."],["#bot-gorge","Bot Gorge"],["#bot-islands","Testing bot for the Salish Sea / Puget Sound Islands (CascadiaMesh)."],["#bot-kelso","Testing bot for Kelso, WA (CascadiaMesh)."],["#bot-oly","Testing bot in Olympia, WA (CascadiaMesh)."],["#bot-pdx","Testing bot in Portland, OR (CascadiaMesh)."],["#bot-pdx-ne","Bot Pdx Ne"],["#bot-rdm","Bot Rdm"],["#bot-sea","Testing bot in Seattle, WA (CascadiaMesh)."],["#bot-sle","Testing bot in Salem, OR (CascadiaMesh)."],["#bot-tacoma","PugetMesh bot channel for Tacoma, WA"],["#bot-tc","Bot Tc"],["#bot-van","PugetMesh bot channel for Vancouver, WA"],["#breakingnews","Global events channel (West Coast Mesh)."],["#bullcity","Durham, NC ('Bull City') local channel (RDUMesh)."],["#bulls","Chicago Bulls discussion (Chicagoland Mesh)."],["#bur-mesh","Bur Mesh"],["#camas","Camas, WA chat (CascadiaMesh)."],["#camping","Outdoor camping life discussion (CascadiaMesh)."],["#capitolhill","Capitol Hill neighborhood, Seattle, WA"],["#cars","Car discussion and chat (CascadiaMesh)."],["#cary","Cary, NC local channel (RDUMesh)."],["#cascadia","Cascadia bioregion and self-determination discussion."],["#cats","Cat facts, stories, and feline-related conversation (CascadiaMesh)."],["#central-oregon","Central Oregon regional chat (Bend, Redmond, Sisters, Prineville, Madras)."],["#centralvalley","Centralvalley"],["#cert","Community Emergency Response Team coordination channel (Bay Area)."],["#chan-512","Chan 512"],["#chat","General chit chat (West Coast Mesh)."],["#chicago","Chicago regional channel (Chicagoland Mesh)."],["#chimesh","Chicagoland Mesh general channel."],["#chimesh-observer-alert","Chicagoland Mesh observer alert channel."],["#christcore","Christcore"],["#clallam","Clallam County, WA chat (CascadiaMesh)."],["#claremontupland","Local chat for the Claremont / Upland area, California."],["#climbing","Climbing hills and mountains discussion (CascadiaMesh)."],["#cm-reach","Use with rangecheck.meshcore.coloradomesh.org to check mesh connectivity (Colorado Mesh)."],["#coffee","Local meetup and casual social coordination (Greater Boston Mesh)."],["#columbiacity","Columbia City neighborhood channel, Seattle (CascadiaMesh)."],["#corvallis","Corvallis, OR chat (CascadiaMesh)."],["#county-line","County Line"],["#cowlitz","Cowlitz County, WA regional chat (CascadiaMesh)."],["#cruising","Alternative-lifestyle 'cruising' discussion (CascadiaMesh)."],["#cubs","Chicago Cubs discussion (Chicagoland Mesh)."],["#cullmantest","Cullmantest"],["#cvbb-bot","Cvbb Bot"],["#d3","D3"],["#dev","Mesh developer chat for the Cascadia region."],["#dma-space","Seattle hack/maker space channel (DMA.space)."],["#dogs","Dog facts, stories, and canine conversation (CascadiaMesh)."],["#drama","Channel for disputes, petty grievances, and arguments (CascadiaMesh)."],["#drones","Flying drones discussion (CascadiaMesh)."],["#dronewatch","Dronewatch"],["#ducks","Oregon Ducks chat (CascadiaMesh)."],["#durham","Durham, NC local channel (RDUMesh)."],["#earthquake","Automated earthquake alerts from USGS for the Bay Area, magnitude 3.0+."],["#eastbay","East Bay local chat."],["#eastside","Bellevue, Redmond, Kirkland, etc. chat (CascadiaMesh)."],["#edm","Electronic music discussion (CascadiaMesh)."],["#emcomm","Discussion about emergency communications (CascadiaMesh)."],["#emcommplanning","Emergency communication planning (West Coast Mesh)."],["#emergency","PugetMesh emergency channel (Puget Sound, WA)"],["#emergency-cowlitz","Cowlitz County, WA emergency communications and incident coordination."],["#eugene","Eugene, OR chat (CascadiaMesh)."],["#event","Share or plan events, like mesh meet ups (Bay Area)."],["#events","Local and regional gatherings and events (CascadiaMesh)."],["#everett","Everett, WA chat (CascadiaMesh)."],["#f1","Formula One racing discussion (CascadiaMesh)."],["#fairfield-county","Fairfield County"],["#fifa2026","FIFA World Cup 2026 discussion (CascadiaMesh)."],["#fire","Automated wildfire alerts for the Bay Area."],["#fishing","Fishing"],["#fleetweek","Fleetweek"],["#florida","Florida statewide MeshCore chat."],["#food","Food and dining discussion (CascadiaMesh)."],["#frog","Frog"],["#fun","Gulf Coast Mesh: dad jokes / casual content channel"],["#furry","Furry community chat (CascadiaMesh)."],["#gaming","Video games, RPGs, board games (CascadiaMesh)."],["#gardening","Gardening discussion, from flowers to urban gardening (CascadiaMesh)."],["#gmrs","GMRS radio related discussions (TennMesh)."],["#gmrs4fun","Gmrs4fun"],["#gmrsradio","GMRS radio discussion (CascadiaMesh)."],["#gorge","Gorge"],["#guns","Firearms and gun safety discussion (CascadiaMesh)."],["#hamfestchattanooga","Hamfestchattanooga"],["#hamradio","PugetMesh ham radio operators (Puget Sound, WA)"],["#hardware","Chat all things hardware (West Coast Mesh)."],["#hayhurst","Hayhurst"],["#hcara","Hcara"],["#healthcheck","Use healthcheck.bayareameshcore.org to learn how far your node's messages are reaching."],["#highdesert","Highdesert"],["#hiking","Hiking and trail discussion (CascadiaMesh)."],["#howlbot","The original testing bot, Everett, WA."],["#humansonly","Humansonly"],["#huskies","Washington Huskies sports discussion (CascadiaMesh)."],["#ice-alert","ICE (Immigration and Customs Enforcement) activity alerts and safety updates."],["#icewatch","Automated updates on ICE, CBP, FPS and other federal police activity."],["#idahomesh","IdahoMesh main community group channel"],["#inlandempire","Local chat for the Inland Empire, California."],["#insomnia","Late-night 'can't sleep' conversation (CascadiaMesh)."],["#island","Island County, WA chat (CascadiaMesh)."],["#issaquah","Issaquah, WA chat (CascadiaMesh)."],["#jefferson","Jefferson County, WA chat (CascadiaMesh)."],["#johnsoncity","Johnsoncity"],["#jokes","Tell us a joke! (West Coast Mesh)."],["#kcew-wx","Kcew Wx"],["#kent","Kent, WA chat (CascadiaMesh)."],["#kitsap","Kitsap County, WA chat (CascadiaMesh)."],["#klamathfalls","Klamathfalls"],["#kraken","Seattle Kraken NHL hockey discussion (CascadiaMesh)."],["#kremwerk","Discussion about the MeshCore-enabled Seattle club complex Kremwerk."],["#lakeforest","Local chat for Lake Forest, California."],["#late","Late"],["#law","Legal advice/discussion channel (CascadiaMesh)."],["#li","Long Island Mesh: channel scoped to the \"li\" (Long Island) region"],["#linn","Linn"],["#longbeach","Longbeach"],["#longisland","Long Island, NY regional channel (Long Island Mesh)."],["#losangeles","Local chat for Los Angeles County."],["#loudoun","Loudoun"],["#lynden","Lynden, WA chat (CascadiaMesh)."],["#ma-classifieds","Buy/sell/trade/hire, mesh classifieds (Massachusetts)."],["#ma-computing","Computing discussion: hardware, software, OS (Massachusetts)."],["#ma-hc","Massachusetts health-check pings for repeater testing."],["#ma-mesh","General MA chat - say hi, share a spotting, talk mesh shop with MA folks."],["#ma-test","Massachusetts testing channel (Pioneer Valley Mesh)."],["#ma-wardriving","War driving and mobile testing activities (Massachusetts)."],["#magicthegathering","Magicthegathering"],["#marin","Marin county local chat."],["#mariners","Seattle Mariners MLB baseball chat (CascadiaMesh)."],["#marysville","Marysville, WA chat (CascadiaMesh)."],["#mason","Mason County, WA chat (CascadiaMesh)."],["#mckenzie","McKenzie River Valley, OR chat (CascadiaMesh)."],["#mcmonday","Like APRS Thursday but for the mesh: map the network every Monday (Bay Area)."],["#mediamesh","Mediamesh"],["#meetup","Austin Mesh meetup coordination channel."],["#mesh","General mesh networking topics, node setup, and troubleshooting."],["#meshavl","Meshavl"],["#meshbud","Your friendly neighborhood robot (West Coast Mesh)."],["#meshcore","General MeshCore discussion (CascadiaMesh)."],["#meshcore-rs","Discussion around meshcore-rs, the open-source Rust library for MeshCore devices."],["#meshmonday","Meshmonday"],["#meshpotamia","Higher-level discussion of MeshCore's technical and social challenges."],["#meshtrax","Meshtrax"],["#metairie","Metairie"],["#metalmusic","Metal, Djent, Metalcore music discussion (CascadiaMesh)."],["#mgmwx","Mgmwx"],["#movies","Movie discussion channel (CascadiaMesh)."],["#mukilteo","Mukilteo, WA chat (CascadiaMesh)."],["#multibyte","Channel for testing multi-byte path hash mode (CascadiaMesh)."],["#music","Music discussion and chat (CascadiaMesh)."],["#naked","Nudist community chat (CascadiaMesh)."],["#ncmesh","Ncmesh"],["#ncw","Ncw"],["#ne-hc","Ne Hc"],["#news","Gulf Coast Mesh (Louisiana/Gulf Coast): news & announcements, incl. automated bot posts during emergencies"],["#nhhc","New Hampshire health-check pings."],["#nhmesh","New Hampshire-focused general chat."],["#nky-info","Nky Info"],["#nky-wx","Nky Wx"],["#northbend","North Bend, WA chat (CascadiaMesh)."],["#northend","Lake Forest Park, Shoreline, Kenmore and Bothell, WA (CascadiaMesh)."],["#novato","Novato local chat."],["#nwburbs","Nwburbs"],["#nyc","New York City regional channel (Long Island Mesh)."],["#ohl","Ohl"],["#olympia","Olympia, WA chat (CascadiaMesh)."],["#olypen","Olympic Peninsula (Port Angeles, Sequim, Port Townsend) chat."],["#orangecounty","Local chat for Orange County, California."],["#orcas","Seattle Orcas Major League Cricket discussion (CascadiaMesh)."],["#oregon","Oregon statewide chat (CascadiaMesh)."],["#pacificon","Pacificon"],["#pdx","Portland, OR chat (CascadiaMesh)."],["#pearlrivercounty","Pearlrivercounty"],["#philomath","Philomath, OR regional chat (CascadiaMesh)."],["#picayune","Picayune"],["#pierce","Pierce County, WA chat (CascadiaMesh)."],["#pnw","Pacific Northwest discussion (CascadiaMesh, spans US/Canada)."],["#pokemon","Pokemon discussion channel (CascadiaMesh)."],["#police","Police"],["#politics","Politics-focused discussion (Greater Boston Mesh)."],["#power","Automated power outage alerts from PG&E (Bay Area)."],["#prepping","Prepping planning (West Coast Mesh)."],["#protest","PugetMesh protest coordination (Puget Sound, WA)"],["#public","Long Island Mesh: default/public MeshCore channel, region dependent"],["#qdbbot","Qdbbot"],["#queenanne","Queen Anne neighborhood channel, Seattle (CascadiaMesh)."],["#queer","PugetMesh queer community (Puget Sound, WA)"],["#raleigh","Raleigh, NC local channel (RDUMesh)."],["#raptors","Raptors"],["#ratcity","Ratcity"],["#ravenna","Ravenna neighborhood channel, Seattle (CascadiaMesh)."],["#raves","Underground rave, club and EDM festival discussion (CascadiaMesh)."],["#rdumesh","Channel to talk about the RDUMesh network itself."],["#reign","Seattle Reign NWSL soccer discussion (CascadiaMesh)."],["#repeater-testing","Gulf Coast Mesh: testing deployments without cluttering public channels"],["#roguevalley","Jackson and Josephine counties, Oregon (CascadiaMesh)."],["#rst-rni","Rst Rni"],["#rugby","Rugby discussion (CascadiaMesh)."],["#running","Running and jogging discussion (CascadiaMesh)."],["#salem","Salem, OR chat (CascadiaMesh)."],["#samara","Samara"],["#sanbernardino","Local chat for San Bernardino County."],["#sandiego","Local chat for San Diego County."],["#sanleandro","San Leandro local chat."],["#santacruz","Santacruz"],["#sar","Search and Rescue coordination channel (CascadiaMesh)."],["#sarc","Sarc"],["#sartest","Testing channel for the MeshCore-SAR app (CascadiaMesh)."],["#sbcountymesh","Local chat for Santa Barbara County."],["#scvmesh","Local chat for Santa Clarita Valley."],["#scwx","Scwx"],["#sea-bot","Sea Bot"],["#seahawks","Seattle Seahawks fans (Puget Sound, WA)"],["#seattle","Seattle metro area, WA"],["#sequim","Sequim, WA chat (CascadiaMesh)."],["#sf","San Francisco local chat."],["#sfv","Local chat for San Fernando Valley."],["#skagit","Skagit County, WA chat (CascadiaMesh)."],["#sky","Chicago Sky (WNBA) discussion (Chicagoland Mesh)."],["#slo","San Luis Obispo local chat."],["#snoco","Snohomish County, WA chat (CascadiaMesh)."],["#socalalert","Local nonemergency notifications (West Coast Mesh / SoCal)."],["#sonoma","Sonoma (town) local chat."],["#sonoma-county","Sonoma County local chat."],["#sounders","Seattle Sounders FC soccer chat (CascadiaMesh)."],["#south-bay-peninsula","South Bay / Peninsula local chat."],["#southbay","Local chat for South Bay, California."],["#southern-oregon","Southern Oregon regional chat (CascadiaMesh)."],["#sports","PugetMesh sports chat (Puget Sound, WA)"],["#startrek","Startrek"],["#storm","Seattle Storm WNBA basketball chat (CascadiaMesh)."],["#storytime","Storytime"],["#suburbs","Chicago suburbs regional channel (Chicagoland Mesh)."],["#suruai","Suruai"],["#swaptoberfest","Swaptoberfest"],["#tacoma","Tacoma, WA chat (CascadiaMesh)."],["#tc-trivia","Tc Trivia"],["#tdot","Tdot"],["#tech","Technology topics and tech chat for the Seattle area (CascadiaMesh)."],["#tenntalk","General chat for Tennessee, like a TN-specific 'Public' channel."],["#test","Testing the mesh itself; send 'test' as a message for an automatic bot reply."],["#test-channel","Test Channel"],["#testing","PugetMesh testing channel (Puget Sound, WA)"],["#thegoodplace","Come talk to Janet, the all-seeing inhabitant of the Void (Bay Area)."],["#timbers","Portland Timbers chat (CascadiaMesh)."],["#tmn","Tmn"],["#tn-east","Conversations and coordination for East Tennessee."],["#tn-knox","Local channel for Knox County, TN."],["#tn-mcminn","Local channel for McMinn County, TN."],["#tn-middle","Conversations and coordination for Middle Tennessee."],["#tn-polk","Local channel for Polk County, TN."],["#tn-west","Conversations and coordination for West Tennessee."],["#tn-wx","Severe weather updates and reports across Tennessee."],["#transit","Transit information bot channel (CascadiaMesh)."],["#tri-cities-mesh","Tri Cities Mesh"],["#trivia","Trivia"],["#tt","Tt"],["#us-southeast","Us Southeast"],["#va-louisa","Va Louisa"],["#vancouverwa","Vancouver, WA chat (CascadiaMesh)."],["#ve7kod","Ve7kod"],["#ventunoq-guru","Ventunoq Guru"],["#venturacounty","Local chat for Ventura County, California."],["#volcano","San Diego based mesh bot (West Coast Mesh)."],["#vols","Vols"],["#vox","Vox"],["#wadamesh","Discussion about the standalone T-Deck firmware from WaDaMesh.com."],["#wallstreetbets","Wallstreetbets"],["#wardriving","Semi-automated messages generated during wardrive mesh testing sessions."],["#washcoares","Washington County, OR ARES amateur radio emergency services coordination."],["#washington","Washington statewide chat (CascadiaMesh)."],["#watchduty","WatchDuty app wildfire/emergency reports (West Coast Mesh)."],["#weather","Automated weather alerts from the NWS covering 8 Bay Area zones."],["#weather-gorge","Weather Gorge"],["#weekly-mesh-net","Weekly Mesh Net"],["#westbank","Westbank"],["#westburbs","Westburbs"],["#westseattle","West Seattle neighborhood channel (CascadiaMesh)."],["#whitesox","Chicago White Sox discussion (Chicagoland Mesh)."],["#wmass","Western Massachusetts regional channel (Pioneer Valley Mesh)."],["#wvmesh","Willamette Valley discussion, Oregon (CascadiaMesh)."],["#wx-bay","Wx Bay"],["#wx-somerset","Wx Somerset"],["#yamco","Yamhill County, OR regional chat (CascadiaMesh)."],["#yanceymesh","Yanceymesh"],["#ykf","Ykf"],["#yo","A playful homage to the 'Yo' social network; only 'Yo' allowed (Bay Area)."],["#yucaipa","Yucaipa"]],"za":[["#channel1","Cape Town: longer chats moved away from Public channel."],["#channel2","Created for Cape Town alongside #channel1 for longer discussions."],["#computers","Computers"],["#europeans","Europeans"],["#jokes","Cape Town: joke sharing channel."],["#ping","Cape Town: get bot responses when posting ping or trace."],["#test","Cape Town: where users do their testing."],["#testingtuesday","Testingtuesday"],["#wardriving","Cape Town: Meshmapper app sends coverage data here."]]}}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const cards={send_appstart:'Node profile',send_device_query:'Firmware and hardware',get_bat:'Battery and storage',get_stats_radio:'Radio signal',get_stats_core:'System health',get_stats_packets:'Packet activity'};
+const pretty=s=>s.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+const operatorModePreference='radio.dashboard.operatorMode';
+let commands=[], selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview',
+  busy=false,autoOverview=true;
+let automaticRadioRead=false, pendingChannelChange=null;
+let profiles=[];
+try{profiles=JSON.parse(localStorage.getItem('radio.dashboard.profiles'))||profiles;}catch{}
+let activeRadio=localStorage.getItem('radio.dashboard.selected');
+if(!profiles.some(p=>p.id===activeRadio))activeRadio=profiles[0]?.id||'';
+const meshcoreMode=()=>activeRadio.startsWith('meshcore:');
+const radioLabel=()=>profiles.find(p=>p.id===activeRadio)?.label||'Radio';
+const pausedRadios=new Set();
+const overviewByRadio=new Map(),overviewReads=new Map(),radioConnections=new Map();
+const keepRadiosPreference='radio.dashboard.keepOthersRefreshed';
+$('keepRadiosRefreshed').checked=localStorage.getItem(keepRadiosPreference)==='true';
+const receiveBothPreference='radio.dashboard.receiveFromBoth';
+$('receiveFromBoth').checked=localStorage.getItem(receiveBothPreference)==='true';
+const receiveFromAll=()=>profiles.length>1&&$('receiveFromBoth').checked;
+const receivingRadios=new Set(),inboxChecks=new Map(),unreadByRadio=new Map();
+const sharedInboxes=new Map();
+let sharedReady=false,sharedRevision=-1,reportedRevision=-1,sharedSyncing=false;
+let preferenceWrites=Promise.resolve();
+function saveSharedPreference(key,value){
+  const previous=localStorage.getItem(key);
+  localStorage.setItem(key,value);
+  if(!sharedReady||previous===value)return;
+  preferenceWrites=preferenceWrites.then(()=>api('/api/dashboard-state',{
+    op:'preferences',preferences:{[key]:value}
+  })).catch(error=>{
+    $('notice').className='error';
+    $('notice').textContent='Could not save the shared dashboard preference: '+error.message;
+  });
+}
+
+async function api(path,body,radio=activeRadio){
+  if(radio&&path.startsWith('/api/')&&!path.startsWith('/api/dashboard-state')){
+    if(body)body={...body,radio};
+    else path+='?radio='+encodeURIComponent(radio);
+  }
+  const res=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const data=await res.json();
+  if(!res.ok) throw Error(data.error);
+  if(Number.isInteger(data.dashboard_revision))reportedRevision=Math.max(reportedRevision,data.dashboard_revision);
+  return data;
+}
+const units={level:'mV',battery_mv:'mV',noise_floor:'dBm',last_rssi:'dBm',last_snr:'dB',radio_freq:'MHz',radio_bw:'kHz',tx_power:'dBm',max_tx_power:'dBm',used_kb:'KB',total_kb:'KB',uptime_secs:'s',tx_air_secs:'s',rx_air_secs:'s'};
+function storageFreePercent(data){
+  const {used_kb:used,total_kb:total}=data.get_bat?.data||{};
+  if(!Number.isFinite(used)||!Number.isFinite(total)||total<=0||used<0||used>total)return null;
+  return Math.round(100*(total-used)/total);
+}
+function readingTone(key,value,data){
+  if(key==='reported_battery_percent'&&Number.isFinite(value))return value<=10?'bad':value<=25?'warning':'good';
+  if(['used_kb','total_kb','storage_free'].includes(key)){
+    const free=storageFreePercent(data);
+    return free===null?'neutral':free<=10?'bad':free<=35?'warning':'good';
+  }
+  if(!Number.isFinite(value))return 'neutral';
+  if((key==='level'||key==='battery_mv')&&value>0)return value<=3400?'bad':value<3700?'warning':'good';
+  const packets=data.get_stats_packets?.data?.recv;
+  if(key==='last_rssi'&&value!==0&&packets!==0)return value<=-115?'bad':value<=-95?'warning':'good';
+  if(key==='last_snr'&&packets>0)return value<=-15?'bad':value<=-10?'warning':'good';
+  if(key==='errors'||key==='recv_errors')return value===0?'good':'warning';
+  return 'neutral';
+}
+function showCards(data={},checkedAt=new Date()){
+  const overview=$('overview');
+  overview.replaceChildren();
+  if(Object.keys(data).length){
+    const time=document.createElement('p');time.className='snapshot';
+    time.textContent='Last checked '+checkedAt.toLocaleTimeString()+' · Auto-refresh target: 30 seconds';
+    overview.append(time);
+  }
+  for(const [id,title] of Object.entries(cards)){
+    const box=document.createElement('article'),h=document.createElement('h2'),dl=document.createElement('dl');
+    box.className='card';h.textContent=title;box.append(h);
+    const result=data[id],values=result?.data;
+    if(!meshcoreMode()&&id==='get_stats_packets'&&!result)continue;
+    if(result?.event!=='command_error'&&values&&typeof values==='object'&&Object.keys(values).length){
+      const entries=Object.entries(values);
+      if(id==='get_bat'&&!Number.isFinite(values.reported_battery_percent)&&Number.isFinite(values.level)&&values.level>0){
+        const charge=Math.round(Math.max(0,Math.min(100,(values.level-3000)/12)));
+        entries.splice(1,0,['battery_percent',charge]);
+      }
+      const free=id==='get_bat'?storageFreePercent(data):null;
+      if(free!==null)entries.push(['storage_free',free]);
+      for(const [key,value] of entries){
+        const dt=document.createElement('dt'),dd=document.createElement('dd'),reading=document.createElement('span');
+        const tone=key==='battery_percent'?readingTone('level',values.level,data):readingTone(key,value,data);
+        dt.textContent=key==='storage_free'?'Storage available':key==='battery_percent'?'Battery charge (est.)':key==='reported_battery_percent'?'Battery charge':pretty(key);
+        reading.className='reading '+tone;
+        reading.textContent=typeof value==='object'?JSON.stringify(value):String(value)+(['storage_free','battery_percent','reported_battery_percent'].includes(key)?'%':units[key]?' '+units[key]:'');
+        if(tone!=='neutral'){
+          const label={good:'Good',warning:'Warning',bad:'Poor'}[tone];
+          reading.title=key==='battery_percent'?label+' · Estimated from 3.0–4.2 V':label;
+          reading.setAttribute('aria-label',reading.textContent+', '+label);
+        }
+        dd.append(reading);dl.append(dt,dd);
+      }
+      box.append(dl);
+    }else{
+      const hint=document.createElement('p');
+      hint.className='muted';hint.textContent=result?'Reading unavailable.':'Connect to read live data.';
+      box.append(hint);
+    }
+    overview.append(box);
+  }
+  const profile=data.send_appstart?.data;
+  if(profile?.name||profile?.adv_name) $('node').textContent=profile.name||profile.adv_name;
+}
+function parameterType(parameter){
+  return parameter.type.replace(/^<class '([^']+)'>$/, '$1');
+}
+function form(){
+  const command=commands.find(c=>c.id===$('command').value);
+  $('fields').replaceChildren();
+  for(const p of command?.params||[]){
+    const type=parameterType(p); const label=document.createElement('label'),input=document.createElement('input');
+    label.textContent=pretty(p.name)+(p.required?'':' (optional)');
+    input.name=p.name;input.required=p.required;
+    input.placeholder=p.default??(p.name==='channel_secret'?'32 hexadecimal characters':'');
+    if(p.name==='channel_secret') input.type='password';
+    if(type==='int'||type==='float'||type.includes('Optional[int]')||typeof p.default==='number'){input.type='number';input.step=type==='float'?'any':'1';}
+    if(type==='bool'||typeof p.default==='boolean'){input.type='checkbox';input.checked=Boolean(p.default);input.required=false;}
+    label.append(input);$('fields').append(label);
+  }
+}
+function tab(group){
+  selected=group;
+  for(const b of $('tabs').children) b.setAttribute('aria-pressed',String(b.textContent===group));
+  $('overview').style.display=group==='Overview'?'grid':'none';
+  $('controls').style.display=['Overview','Messages','Operator Mode'].includes(group)?'none':'grid';
+  $('messenger').style.display=group==='Messages'?'grid':'none';
+  const operator=group==='Operator Mode';
+  $('operator').hidden=!operator;
+  saveSharedPreference(operatorModePreference,String(operator));
+  $('operatorMode').textContent=operator?'Exit Operator Mode':'Operator Mode';
+  $('operatorMode').setAttribute('aria-pressed',String(operator));
+  $('operator').closest('main').classList.toggle('operator-active',operator);
+  if(operator){renderOperatorMode();return;}
+  if(group==='Messages'){markMessagesRead();renderChat();return;}
+  if(group==='Overview')return;
+  $('section').textContent=group;
+  $('command').replaceChildren(...commands.filter(c=>c.group===group).map(c=>new Option(c.label,c.id)));
+  form();
+}
+function otherRadio(){
+  return profiles.length===2?profiles.find(profile=>profile.id!==activeRadio):undefined;
+}
+function updateRadioTools(){
+  $('radioTools').hidden=profiles.length<2;
+  $('keepRadiosLabel').textContent=profiles.length===2?'Keep both radios refreshed':'Keep saved radios refreshed';
+  $('receiveFromBothLabel').textContent=profiles.length===2?'Receive from both radios':'Receive from all saved radios';
+  updateOperatorStatuses();
+  const other=otherRadio(),button=$('switchRadio');
+  button.hidden=!other;
+  if(!other)return;
+  const connected=radioConnections.get(other.id);
+  $('switchRadioName').textContent='Switch to '+other.label;
+  const badge=$('switchRadioStatus');
+  const connection=pausedRadios.has(other.id)?'Paused':connected===true?'Connected':connected===false?'Disconnected':'';
+  const unread=unreadByRadio.get(other.id)??readInbox(other.id).unread??0;
+  badge.textContent=[connection,unread?unread+' new':''].filter(Boolean).join(' · ');
+  badge.classList.toggle('online',connected===true&&!pausedRadios.has(other.id));
+  const snapshot=overviewByRadio.get(other.id),inboxCheck=inboxChecks.get(other.id);
+  button.title=[snapshot?'Last checked '+snapshot.checkedAt.toLocaleTimeString():'',
+    inboxCheck?'Inbox checked '+inboxCheck.toLocaleTimeString():''].filter(Boolean).join('\n');
+}
+async function status(){
+  const id=activeRadio;
+  const {connected}=await api('/api/status',undefined,id);
+  radioConnections.set(id,connected);
+  if(id===activeRadio){
+    $('status').textContent=connected?'Connected':'Disconnected';
+    $('status').classList.toggle('online',connected);
+  }
+  updateRadioTools();
+}
+function readOverview(id){
+  const pending=overviewReads.get(id);
+  if(pending)return pending;
+  const read=api('/api/action',{action:'overview'},id).then(data=>{
+    const snapshot={data,checkedAt:new Date()};
+    overviewByRadio.set(id,snapshot);
+    radioConnections.set(id,true);
+    updateRadioTools();
+    return snapshot;
+  }).catch(error=>{
+    radioConnections.set(id,false);
+    updateRadioTools();
+    throw error;
+  }).finally(()=>overviewReads.delete(id));
+  overviewReads.set(id,read);
+  return read;
+}
+function channelActionsLocked(){
+  return operatorIsWorking(activeRadio)||Boolean(pendingChannelChange)||((busy||chatBusy)&&!automaticRadioRead);
+}
+function updateChannelActionButtons(){
+  const locked=channelActionsLocked();
+  $('saveChannel').disabled=locked;
+  $('removeChannel').disabled=locked;
+}
+function pauseBackgroundRadioReads(){
+  return Boolean(pendingChannelChange)||(selected==='Messages'&&$('channelAdd').open);
+}
+function startQueuedChannelChange(){
+  if(!pendingChannelChange?.confirmed||busy||chatBusy||operatorIsWorking(activeRadio))return;
+  const {work}=pendingChannelChange;
+  pendingChannelChange=null;
+  chatTask(work);
+}
+function confirmChannelChange(message,work){
+  if(channelActionsLocked())return;
+  const change={work,confirmed:false};
+  pendingChannelChange=change;
+  updateChannelActionButtons();
+  change.confirmed=window.confirm(message);
+  if(!change.confirmed){
+    pendingChannelChange=null;
+    updateChannelActionButtons();
+    return;
+  }
+  if(busy||chatBusy){
+    $('notice').className='muted';
+    $('notice').textContent='Waiting for the current radio read before changing the channel…';
+  }
+  startQueuedChannelChange();
+}
+async function perform(action,args={},confirm=false,quiet=false){
+  if(operatorIsWorking(activeRadio)){
+    if(!quiet)operatorBusyNotice();
+    return;
+  }
+  if(busy||chatBusy||pendingChannelChange)return;
+  busy=true;
+  automaticRadioRead=quiet;
+  for(const id of ['refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=true;
+  updateChannelActionButtons();
+  if(!quiet){$('notice').className='muted';$('notice').textContent='Waiting for the radio…';}
+  try{
+    const snapshot=action==='overview'?await readOverview(activeRadio):null;
+    const data=snapshot?snapshot.data:await api('/api/action',{action,args,confirm});
+    if(snapshot)showCards(data,snapshot.checkedAt);
+    else if(action==='disconnect'){
+      overviewByRadio.delete(activeRadio);
+      showCards();
+    }else $('response').textContent=JSON.stringify(data,null,2);
+    if(!pendingChannelChange&&(!quiet||selected==='Overview')){
+      $('notice').className='muted';
+      $('notice').textContent=data.event==='command_error'?'The radio returned an error. See the response.':'';
+    }
+  }catch(e){
+    if(!pendingChannelChange&&(!quiet||selected==='Overview')){
+      const priorReadings=quiet&&Boolean($('overview').querySelector('.snapshot'));
+      $('notice').textContent=(quiet?'Automatic refresh failed: ':'')+e.message+
+        (priorReadings?' The last readings are still shown.':'');
+      $('notice').className='error';
+    }
+  }
+  finally{
+    busy=false;
+    automaticRadioRead=false;
+    for(const id of ['refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=false;
+    updateChannelActionButtons();
+    startQueuedChannelChange();
+    status().catch(()=>{});
+  }
+}
+$('command').onchange=form;
+$('refresh').onclick=()=>{
+  pausedRadios.delete(activeRadio);
+  autoOverview=true;
+  if(selected!=='Operator Mode')tab('Overview');
+  perform('overview');
+};
+$('disconnect').onclick=()=>{
+  if(operatorIsWorking(activeRadio)){operatorBusyNotice();return;}
+  pausedRadios.add(activeRadio);
+  autoOverview=false;
+  perform('disconnect');
+};
+function refreshOverview(){
+  if(!activeRadio||pauseBackgroundRadioReads())return;
+  if(autoOverview&&!operatorIsWorking(activeRadio))perform('overview',{},false,true);
+  if(!$('keepRadiosRefreshed').checked)return;
+  // Different firmware profiles can point at the same physical endpoint.
+  const endpoints=new Set([activeRadio.substring(activeRadio.indexOf(':')+1)]);
+  for(const {id} of profiles){
+    const endpoint=id.substring(id.indexOf(':')+1);
+    if(endpoints.has(endpoint)||pausedRadios.has(id)||operatorIsWorking(id))continue;
+    endpoints.add(endpoint);
+    readOverview(id).catch(()=>{});
+  }
+}
+$('keepRadiosRefreshed').onchange=()=>{
+  saveSharedPreference(keepRadiosPreference,String($('keepRadiosRefreshed').checked));
+  if($('keepRadiosRefreshed').checked)refreshOverview();
+};
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)refreshOverview();
+});
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const command=commands.find(c=>c.id===$('command').value);
+  if(command.action&&!window.confirm(command.label+' on '+radioLabel()+'?'))return;
+  const args={};
+  for(const input of $('fields').querySelectorAll('input')){
+    if(input.type==='checkbox') args[input.name]=input.checked;
+    else if(input.value!==''){
+      
+      const value=input.value.trim();
+      args[input.name]=input.type==='number'?Number(value):input.value;
+    }
+  }
+  perform(command.id,args,command.action);
+};
+const storageKey=id=>'radio.dashboard.conversations.'+id;
+function readLegacyInbox(id){
+  const empty={channels:{},contacts:{},messages:[]};
+  try{return JSON.parse(localStorage.getItem(storageKey(id)))||empty;}
+  catch{return empty;}
+}
+function readInbox(id){return sharedInboxes.get(id)||readLegacyInbox(id);}
+let inbox=readInbox(activeRadio);
+let active=null, chatBusy=false;
+function loadInbox(){
+  inbox=readInbox(activeRadio);
+  active=null;
+  $('draft').value='';
+  $('channelSearch').value='';
+}
+function saveInbox(id,data){
+  sharedInboxes.set(id,data);
+  try{localStorage.setItem(storageKey(id),JSON.stringify(data));}catch{}
+}
+function save(){saveInbox(activeRadio,inbox);}
+function inboxFor(id){return id===activeRadio?inbox:readInbox(id);}
+function markMessagesRead(id=activeRadio){
+  const history=inboxFor(id);
+  if(!history.unread)return;
+  history.unread=0;
+  unreadByRadio.set(id,0);
+  saveInbox(id,history);
+  updateRadioTools();
+}
+function rememberChannelSlot(index,name,history=inbox){
+  history.emptySlots=(history.emptySlots||[]).filter(slot=>slot!==index);
+  if(name){
+    history.channels[index]=name;
+  }else{
+    delete history.channels[index];
+    history.emptySlots.push(index);
+  }
+}
+function renderEmptySlots(){
+  const slots=(inbox.emptySlots||[]).filter(slot=>!Object.hasOwn(inbox.channels,slot)).sort((a,b)=>a-b);
+  const picker=$('newChannelSlot');
+  const choices=['',...slots.filter(slot=>slot>0).map(String)];
+  if(Array.from(picker.options,option=>option.value).join(',')!==choices.join(',')){
+    const selected=picker.value;
+    picker.replaceChildren(...choices.map(slot=>new Option(slot?'Slot '+slot:'First empty slot',slot)));
+    picker.value=choices.includes(selected)?selected:'';
+  }
+  const list=$('emptySlotList');
+  list.replaceChildren();
+  for(const slot of slots){
+    const item=document.createElement('li');
+    const control=document.createElement(slot===0?'span':'button');
+    control.textContent='Slot '+slot;
+    if(slot===0){
+      control.className='reserved-slot';
+      control.title='Primary slot';
+    }else{
+      control.type='button';
+      control.setAttribute('aria-label','Add channel in slot '+slot);
+      control.onclick=()=>{
+        picker.value=String(slot);
+        $('channelAdd').open=true;
+        $('newChannelName').focus();
+      };
+    }
+    item.append(control);
+    list.append(item);
+  }
+  const status=$('emptySlotStatus');
+  status.hidden=slots.length>0;
+  status.textContent=inbox.channelScanComplete?'No empty slots.':'Import channels and contacts to check empty slots.';
+}
+function chatRequest(action,args={},confirm=false){return api('/api/action',{action,args,confirm});}
+function contactFor(prefix,history=inbox){
+  const matches=Object.keys(history.contacts).filter(key=>key.startsWith(prefix));
+  return matches.length===1?matches[0]:prefix;
+}
+function groupFor(message,history=inbox){
+  if(message.removedChannel)return 'archive:'+message.removedChannel.id;
+  return message.channel!==undefined?'channel:'+message.channel:'contact:'+contactFor(message.peer,history);
+}
+function titleFor(id,history=inbox){
+  const [kind,key]=id.split(':');
+  if(kind==='archive')return history.messages.find(m=>m.removedChannel?.id===key)?.removedChannel.name||'Removed channel';
+  return kind==='channel'?(history.channels[key]||'Channel '+key):(history.contacts[key]||'Contact '+key.slice(0,12));
+}
+function canSendTo(thread,history,id){
+  if(!thread)return false;
+  const [kind,key]=thread.split(':');
+  if(kind==='channel')return Object.hasOwn(history.channels,key);
+  return kind==='contact'&&(id.startsWith('meshcore:')?/^[0-9a-f]{64}$/i:/^![0-9a-f]{8}$/i).test(key);
+}
+function canSend(){return canSendTo(active,inbox,activeRadio);}
+function messageBubble(message,history,includeConversation=false){
+  const bubble=document.createElement('div'),meta=document.createElement('small');
+  bubble.className=message.out?'bubble out':'bubble';
+  const thread=groupFor(message,history);
+  const text=message.channel!==undefined&&!message.out&&message.text.includes(': ')?message.text.split(/: (.*)/s):null;
+  bubble.textContent=text?text[1]:message.text;
+  const sender=message.out?'You':text?text[0]:message.channel!==undefined?'Channel message':titleFor(thread,history);
+  meta.textContent=(includeConversation?titleFor(thread,history)+' · ':'')+sender+' · '+new Date(message.time).toLocaleString()
+    +(message.out?' · Accepted by radio':'');
+  bubble.append(meta);
+  return bubble;
+}
+function removableSlot(){
+  if(!active?.startsWith('channel:'))return null;
+  const slot=Number(active.split(':')[1]);
+  return Number.isInteger(slot)&&slot>0&&Object.hasOwn(inbox.channels,slot)?slot:null;
+}
+function renderChat(){
+  const threads=$('threads'), bubbles=$('bubbles'), remove=$('removeChannel');
+  threads.replaceChildren(); bubbles.replaceChildren();
+  renderEmptySlots();
+  if($('publicChannels').open)renderPublicChannels();
+  const ids=new Set([
+    ...Object.keys(inbox.channels).map(i=>'channel:'+i),
+    ...Object.keys(inbox.contacts).map(k=>'contact:'+k),
+    ...inbox.messages.map(message=>groupFor(message))
+  ]);
+  active=ids.has(active)?active:ids.values().next().value;
+  remove.hidden=removableSlot()===null;
+  remove.disabled=channelActionsLocked();
+  for(const kind of ['channel','contact','archive']){
+    const query=$('channelSearch').value.trim().toLowerCase();
+    const entries=[...ids].filter(id=>id.startsWith(kind+':')&&(kind!=='channel'||titleFor(id).toLowerCase().includes(query)));
+    if(!entries.length){
+      if(kind==='channel'&&query){
+        const hint=document.createElement('p');
+        hint.className='muted';hint.textContent='No saved channels match.';
+        threads.append(hint);
+        if(meshcoreMode()&&/^#[^\s#]+$/.test($('channelSearch').value.trim())){
+          const add=document.createElement('button');
+          add.textContent='Add '+$('channelSearch').value.trim();
+          add.disabled=chatBusy;
+          add.onclick=()=>{
+            $('newChannelName').value=$('channelSearch').value.trim();
+            $('generateChannelKey').disabled=true;
+            $('channelAdd').open=true;
+            $('newChannelName').focus();
+          };
+          threads.append(add);
+        }
+      }
+      continue;
+    }
+    const label=document.createElement('p');label.className='thread-group';label.textContent=kind==='channel'?'Channels':kind==='archive'?'Removed channels':'Direct messages';threads.append(label);
+    for(const id of entries){
+      const button=document.createElement('button');
+      if(kind==='channel'){
+        const name=document.createElement('span'),slot=document.createElement('span');
+        name.textContent=titleFor(id); name.title=name.textContent;
+        slot.className='slot-label';
+        slot.textContent='Slot '+id.split(':')[1];
+        button.className='channel-choice';
+        button.append(name,slot);
+      }else button.textContent=titleFor(id);
+      button.setAttribute('aria-pressed',String(id===active));
+      button.onclick=()=>{active=id;renderChat();};
+      if(id===active&&!remove.hidden){
+        const row=document.createElement('div');
+        row.className='channel-thread';
+        row.append(button,remove);
+        threads.append(row);
+      }else threads.append(button);
+    }
+  }
+  if(!threads.contains(remove)){
+    remove.hidden=true;
+    threads.append(remove);
+  }
+  $('chatTitle').textContent=active?titleFor(active):'Select a conversation';
+  const messages=inbox.messages.filter(message=>groupFor(message)===active).sort((a,b)=>a.time-b.time);
+  if(!messages.length){
+    const hint=document.createElement('p');hint.className='muted';
+    hint.textContent=active?'No messages saved for this conversation.':'Import your radio channels and inbox to get started.';
+    bubbles.append(hint);
+  }
+  for(const message of messages)bubbles.append(messageBubble(message,inbox));
+  bubbles.scrollTop=bubbles.scrollHeight;
+  $('send').disabled=chatBusy||!canSend();
+  $('draft').disabled=!canSend();
+}
+async function chatTask(work,quiet=false){
+  if(operatorIsWorking(activeRadio)){
+    if(!quiet)operatorBusyNotice();
+    return;
+  }
+  if(chatBusy||busy||pendingChannelChange)return;
+  chatBusy=true;
+  automaticRadioRead=quiet;
+  for(const id of ['syncChannels','syncInbox','send','refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=true;
+  updateChannelActionButtons();
+  if(!quiet){$('notice').textContent='Reading the radio…';$('notice').className='muted';}
+  try{
+    const result=await work();
+    if(!pendingChannelChange&&(!quiet||result))$('notice').textContent=result||'';
+  }catch(error){
+    if(!pendingChannelChange){$('notice').textContent=error.message;$('notice').className='error';}
+  }finally{
+    chatBusy=false;
+    automaticRadioRead=false;
+    for(const id of ['syncChannels','syncInbox','refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=false;
+    updateChannelActionButtons();
+    startQueuedChannelChange();
+    renderChat();status().catch(()=>{});
+  }
+}
+async function catalogImport(id=activeRadio){
+  const request=(action,args={})=>api('/api/action',{action,args},id);
+  const info=await request('send_device_query');
+  const limit=info.data?.max_channels;
+  if(!Number.isInteger(limit)||limit<1)throw Error('Could not read the radio channel capacity.');
+  const skipped=[];
+  let history=inboxFor(id);
+  history.channelScanComplete=false;
+  history.emptySlots=[];
+  for(const slot of Object.keys(history.channels)){
+    if(Number(slot)>=limit)delete history.channels[slot];
+  }
+  saveInbox(id,history);
+  for(let i=0;i<limit;i++){
+    let result;
+    for(let attempt=0;attempt<2;attempt++){
+      result=await request('get_channel',{channel_idx:i});
+      if(result.event==='channel_info')break;
+    }
+    if(result.event!=='channel_info'||typeof result.data?.channel_name!=='string'){skipped.push(i);continue;}
+    history=inboxFor(id);
+    rememberChannelSlot(i,result.data.channel_name,history);
+    saveInbox(id,history);
+  }
+  history=inboxFor(id);
+  history.channelScanComplete=skipped.length===0;
+  saveInbox(id,history);
+  const contacts=await request('get_contacts');
+  if(contacts.event!=='contacts')throw Error('Channels were saved. The radio did not return contacts.');
+  history=inboxFor(id);
+  history.contacts=Object.fromEntries(Object.entries(contacts.data||{}).map(([key,value])=>[key,value.adv_name||key.slice(0,12)]));
+  saveInbox(id,history);
+  return 'Imported '+Object.keys(history.channels).length+' channels and '+Object.keys(history.contacts).length+' contacts.'+(skipped.length?' Unread slots: '+skipped.join(', ')+'.':'');
+}
+function canReceiveAutomatically(id){
+  if(pausedRadios.has(id)||operatorIsWorking(id))return false;
+  if(id===activeRadio){
+    return autoOverview&&$('listen').checked&&!pauseBackgroundRadioReads();
+  }
+  return receiveFromAll();
+}
+async function receiveInbox(quiet=false,id=activeRadio){
+  if(receivingRadios.has(id))return '';
+  receivingRadios.add(id);
+  updateOperatorStatuses();
+  let count=0;
+  try{
+    // Check storage before taking a message out of the radio's inbox.
+    saveInbox(id,id===activeRadio?inbox:readInbox(id));
+    for(;count<(quiet?10:100);count++){
+      if(quiet&&!canReceiveAutomatically(id))return count?'Imported '+count+' messages.':'';
+      const result=await api('/api/action',{action:'get_msg',args:{},confirm:true},id);
+      if(result.event==='no_more_messages'){
+        radioConnections.set(id,true);
+        inboxChecks.set(id,new Date());
+        return count||!quiet?'Imported '+count+' messages. Inbox is clear.':'';
+      }
+      const p=result.data||{};
+      if(!['contact_message','channel_message'].includes(result.event))throw Error('Inbox read stopped after '+count+' messages ('+result.event+').');
+      const destination=inboxFor(id);
+      const message=result.saved_message??{channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',time:p.sender_timestamp?p.sender_timestamp*1000:Date.now()};
+      if(!result.saved_message)message.localOnly=true;
+      if(message.id&&destination.messages.some(saved=>saved.id===message.id))continue;
+      destination.messages.push(message);
+      const seen=(id===activeRadio&&selected==='Messages')||operatorShowsMessage(id,message,destination);
+      if(!seen)destination.unread=(destination.unread||0)+1;
+      saveInbox(id,destination);
+      unreadByRadio.set(id,destination.unread||0);
+      radioConnections.set(id,true);
+      inboxChecks.set(id,new Date());
+    }
+    return 'Imported '+count+' messages.'+(quiet?'':' Run Import inbox again for the next batch.');
+  }finally{
+    receivingRadios.delete(id);
+    updateRadioTools();
+    updateOperatorHistory(id);
+  }
+}
+const directorySource='https://github.com/marcelverdult/meshcore-channels';
+const localGroupsSource='https://meshtastic.org/docs/community/local-groups/';
+const regionNames=new Intl.DisplayNames(['en'],{type:'region'});
+const countryName=code=>code.length===2?regionNames.of(code.toUpperCase()):({sco:'Scotland',ioi:'Island of Ireland'}[code]||code.toUpperCase());
+const catalogData=JSON.parse($('publicChannelData').textContent);
+const meshcorePublicChannels=Object.entries(catalogData.countries).flatMap(([country,rows])=>
+  rows.map(([name,description])=>({name,country,description,key:''})));
+meshcorePublicChannels.unshift(
+  {name:'#testing',country:'us',description:'Austin Mesh / Central Texas radio tests',key:''},
+  {name:'#meetup',country:'us',description:'Austin Mesh / Central Texas meetup coordination',key:''}
+);
+const meshtasticPublicChannels=[
+  {name:'MAWCG',country:'us',description:'Mid-Atlantic Wireless Communications Group · LongFast',
+   key:'AQ==',source:'https://mawcg.org/meshtastic/'},
+  {name:'forest-chat',country:'us',description:'Electric Forest community · Medium Fast',
+   key:'oU03W9b8s0vpL0IjhBIIHZtuW/sHui3QDhmlaOLflkk=',source:'https://efmesh.com/docs/recommended-settings.html'}
+];
+const starterHashtags=['#test','#testing','#bot','#meetup'];
+let publicChannelLimit=12;
+
+function selectedPublicCatalog(){
+  return meshcoreMode()?meshcorePublicChannels:meshtasticPublicChannels;
+}
+function resetPublicChannelSearch(){
+  $('publicChannels').open=false;
+  $('publicChannelQuery').value='';
+  const codes=[...new Set(selectedPublicCatalog().map(row=>row.country))];
+  codes.sort((a,b)=>countryName(a).localeCompare(countryName(b)));
+  $('publicChannelCountry').replaceChildren(new Option('All countries',''),
+    ...codes.map(code=>new Option(countryName(code),code)));
+  const source=$('publicChannelSource');
+  source.href=meshcoreMode()?directorySource:localGroupsSource;
+  source.textContent=meshcoreMode()?'Community catalog':'Meshtastic local groups';
+  $('publicChannelHelp').textContent=meshcoreMode()
+    ?'Community listings. Local activity depends on your radio settings and coverage.'
+    :'Published examples. Check the group’s radio settings before adding.';
+  publicChannelLimit=12;
+  renderPublicChannels();
+}
+function findPublicChannels(query,country){
+  const normalized=query.toLowerCase();
+  const terms=normalized.split(/\s+/).filter(Boolean);
+  const starters=meshcoreMode()&&!terms.length&&!country;
+  const byName=new Map();
+  for(const row of selectedPublicCatalog()){
+    if(country&&country!==row.country)continue;
+    if(starters&&!starterHashtags.includes(row.name))continue;
+    const text=[row.name,row.description,row.country,countryName(row.country)].join(' ').toLowerCase();
+    if(terms.every(term=>text.includes(term))&&!byName.has(row.name))byName.set(row.name,row);
+  }
+  const results=[...byName.values()];
+  if(starters)results.sort((a,b)=>starterHashtags.indexOf(a.name)-starterHashtags.indexOf(b.name));
+  else results.sort((a,b)=>Number(b.name.toLowerCase()===normalized)-Number(a.name.toLowerCase()===normalized)
+    ||a.name.localeCompare(b.name));
+  if(meshcoreMode()&&/^#[^\s#\0]+$/.test(query)&&new TextEncoder().encode(query).length<=31&&!byName.has(query)){
+    results.unshift({name:query,key:'',description:'Join by exact hashtag'});
+  }
+  return results;
+}
+function channelSlotByName(name){
+  return Object.keys(inbox.channels).find(slot=>inbox.channels[slot]===name);
+}
+function choosePublicChannel(row){
+  const existing=channelSlotByName(row.name);
+  if(existing!==undefined){
+    active='channel:'+existing;
+    $('channelSearch').value='';
+    renderChat();
+    $('notice').className='muted';
+    $('notice').textContent=row.name+' is already saved in slot '+existing+'.';
+    return;
+  }
+  $('newChannelName').value=row.name;
+  $('newChannelKey').value=row.key;
+  setChannelKeyVisible(false);
+  $('generateChannelKey').disabled=meshcoreMode();
+  $('channelAdd').open=true;
+  $('newChannelName').focus();
+}
+function renderPublicChannels(){
+  const query=$('publicChannelQuery').value.trim();
+  const country=$('publicChannelCountry').value;
+  const results=findPublicChannels(query,country);
+  const list=$('publicChannelResults');
+  list.replaceChildren();
+  const display=results.slice(0,publicChannelLimit);
+  for(const row of display){
+    const item=document.createElement('li'),text=document.createElement('div'),name=document.createElement('strong'),
+      info=document.createElement('small'),button=document.createElement('button');
+    item.className='public-channel-result';
+    name.textContent=row.name;
+    const location=row.country?countryName(row.country):'';
+    info.textContent=[row.description,location].filter(Boolean).join(' · ');
+    text.append(name,info);
+    if(row.source){
+      const source=document.createElement('a');
+      source.href=row.source;source.target='_blank';source.rel='noopener noreferrer';
+      source.textContent='Group settings';source.className='muted';
+      text.append(source);
+    }
+    const saved=channelSlotByName(row.name);
+    button.type='button';
+    button.textContent=saved===undefined?'Join':'Open';
+    button.setAttribute('aria-label',(saved===undefined?'Join ':'Open ')+row.name);
+    button.onclick=()=>choosePublicChannel(row);
+    item.append(text,button);list.append(item);
+  }
+  $('morePublicChannels').hidden=results.length<=publicChannelLimit;
+  $('publicChannelStatus').textContent=!results.length
+    ?(meshcoreMode()?'No matches. You can enter an exact #hashtag.':'No matches. Check Meshtastic local groups for more.')
+    :!query&&!country&&meshcoreMode()?'Search or choose a country for more channels.'
+    :display.length<results.length?'Showing '+display.length+' of '+results.length+' matches.':'';
+}
+for(const id of ['publicChannelQuery','publicChannelCountry']){
+  $(id).oninput=()=>{publicChannelLimit=12;renderPublicChannels();};
+}
+$('morePublicChannels').onclick=()=>{publicChannelLimit+=12;renderPublicChannels();};
+
+function updateChannelForm(){
+  const core=meshcoreMode();
+  $('addChannelForm').reset();
+  $('newChannelName').placeholder=core?'#channel or private name':'Channel name';
+  $('newChannelKey').placeholder=core?'32 hexadecimal characters':'Base64 or hexadecimal';
+  $('generateChannelKey').disabled=false;
+  setChannelKeyVisible(false);
+  $('channelAddHelp').textContent=core
+    ?'Use the exact hashtag and leave the key blank for a hashtag channel. For a private channel, paste or generate a key and copy it before saving.'
+    :'For an existing channel, use its exact name and shared key. For a new channel, generate a key and copy it before saving. Names can use up to 11 UTF-8 bytes.';
+}
+function setChannelKeyVisible(visible){
+  $('newChannelKey').type=visible?'text':'password';
+  $('showChannelKey').textContent=visible?'Hide key':'Show key';
+  $('showChannelKey').setAttribute('aria-pressed',String(visible));
+}
+$('newChannelName').oninput=()=>{
+  $('generateChannelKey').disabled=meshcoreMode()&&$('newChannelName').value.trim().startsWith('#');
+};
+$('generateChannelKey').onclick=()=>{
+  const core=meshcoreMode();
+  if(core&&$('newChannelName').value.trim().startsWith('#'))return;
+  const bytes=crypto.getRandomValues(new Uint8Array(core?16:32));
+  $('newChannelKey').value=core
+    ?Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('')
+    :btoa(String.fromCharCode(...bytes));
+  setChannelKeyVisible(true);
+  $('newChannelKey').focus();
+  $('newChannelKey').select();
+};
+$('showChannelKey').onclick=()=>setChannelKeyVisible($('newChannelKey').type==='password');
+$('channelSearch').oninput=renderChat;
+$('addChannelForm').onsubmit=event=>{
+  event.preventDefault();
+  if(channelActionsLocked())return;
+  const name=$('newChannelName').value.trim();
+  const key=$('newChannelKey').value.trim();
+  const core=meshcoreMode();
+  const hashtag=core&&/^#[^\s#]+$/.test(name);
+  const invalidKey=core?(hashtag?Boolean(key):!/^[0-9a-f]{32}$/i.test(key)):!key;
+  if(!name||new TextEncoder().encode(name).length>(core?31:11)||name.includes(String.fromCharCode(0))||
+     (core&&name.startsWith('#')&&!hashtag)||invalidKey){
+    $('notice').className='error';
+    $('notice').textContent=core
+      ?'Enter a hashtag without spaces, or a private name and its 32-character hexadecimal key. Names can use up to 31 UTF-8 bytes.'
+      :'Enter a channel name of 1–11 UTF-8 bytes and paste or generate a shared key.';
+    return;
+  }
+  const choice=$('newChannelSlot').value;
+  const requestedSlot=choice===''?null:Number(choice);
+  const destination=requestedSlot===null?'the first empty slot':'slot '+requestedSlot;
+  confirmChannelChange('Add '+name+' to '+destination+' on '+radioLabel()+'?',async()=>{
+    const info=await chatRequest('send_device_query');
+    const limit=info.data?.max_channels;
+    if(!Number.isInteger(limit)||limit<2)throw Error('Could not read the radio channel capacity.');
+    if(requestedSlot!==null&&(!Number.isInteger(requestedSlot)||requestedSlot<1||requestedSlot>=limit)){
+      throw Error('That slot is unavailable on this radio. Choose another slot.');
+    }
+    let empty=requestedSlot;
+    for(let i=0;i<limit;i++){
+      const response=await chatRequest('get_channel',{channel_idx:i});
+      if(response.event!=='channel_info')continue;
+      const current=response.data.channel_name;
+      if(current===name){
+        if(!hashtag)throw Error('A channel with that name already exists in slot '+i+'.');
+        rememberChannelSlot(i,name);
+        active='channel:'+i;
+        $('channelSearch').value='';
+        save();
+        return name+' is already saved in slot '+i+'.';
+      }
+      if(i>0&&current===''&&empty===null)empty=i;
+    }
+    if(empty===null)throw Error('No empty channel slot was found.');
+    const slot=await chatRequest('get_channel',{channel_idx:empty});
+    if(slot.event!=='channel_info'||typeof slot.data?.channel_name!=='string'){
+      throw Error('Could not verify slot '+empty+'. Refresh the channel list and try again.');
+    }
+    if(slot.data.channel_name!==''){
+      rememberChannelSlot(empty,slot.data.channel_name);
+      save();
+      throw Error('Slot '+empty+' is no longer empty. Choose another slot.');
+    }
+    const args={channel_idx:empty,channel_name:name};
+    if(core)args.only_if_empty=true;
+    if(key)args.channel_secret=key;
+    const result=await chatRequest('set_channel',args,true);
+    if(result.event!=='command_ok')throw Error('The radio did not confirm the channel save.');
+    const saved=await chatRequest('get_channel',{channel_idx:empty});
+    if(saved.event!=='channel_info'||saved.data.channel_name!==name)throw Error('The radio accepted the change, but the read-back could not verify it. Import channels to check.');
+    rememberChannelSlot(empty,name);
+    active='channel:'+empty;
+    $('channelSearch').value='';
+    updateChannelForm();
+    $('channelAdd').open=false;
+    save();
+    return 'Added '+name+' in slot '+empty+'.';
+  });
+};
+$('removeChannel').onclick=()=>{
+  if(channelActionsLocked())return;
+  const slot=removableSlot();
+  if(slot===null)return;
+  const name=inbox.channels[slot];
+  confirmChannelChange('Remove '+name+' from slot '+slot+' on '+radioLabel()+'? Saved messages will stay in Removed channels.',async()=>{
+    const result=await chatRequest('remove_channel',{channel_idx:slot,channel_name:name},true);
+    if(result.event!=='command_ok'||result.data?.channel_idx!==slot||result.data.channel_name!==''){
+      throw Error('The radio did not confirm the removal.');
+    }
+    const archived=result.removed_channel??{id:crypto.randomUUID(),name};
+    for(const message of inbox.messages){
+      if(message.channel===slot&&!message.removedChannel)message.removedChannel=archived;
+    }
+    rememberChannelSlot(slot,'');
+    if(active==='channel:'+slot){
+      active=null;
+      $('draft').value='';
+    }
+    save();
+    return 'Removed '+name+'. Slot '+slot+' is now empty.';
+  });
+};
+$('syncChannels').onclick=()=>chatTask(catalogImport);
+$('syncInbox').onclick=()=>chatTask(()=>receiveInbox());
+const listenPreference=()=> 'radio.dashboard.listen.'+activeRadio;
+function updateListenSetting(){
+  const all=receiveFromAll();
+  $('listen').checked=all||localStorage.getItem(listenPreference())==='true';
+  $('listen').disabled=all;
+  $('listen').title=all?'Controlled by Receive from both radios':'';
+}
+updateListenSetting();
+function checkInbox(){
+  if(!activeRadio)return;
+  if(canReceiveAutomatically(activeRadio)&&!receivingRadios.has(activeRadio)){
+    const id=activeRadio;
+    chatTask(()=>receiveInbox(true,id),true);
+  }
+  if(!receiveFromAll())return;
+  const endpoints=new Set([activeRadio.substring(activeRadio.indexOf(':')+1)]);
+  for(const {id} of profiles){
+    const endpoint=id.substring(id.indexOf(':')+1);
+    if(endpoints.has(endpoint)||!canReceiveAutomatically(id)||receivingRadios.has(id))continue;
+    endpoints.add(endpoint);
+    receiveInbox(true,id).then(()=>{
+      if(id===activeRadio&&selected==='Messages'&&!busy&&!chatBusy)renderChat();
+    }).catch(()=>{});
+  }
+}
+$('listen').onchange=()=>{
+  saveSharedPreference(listenPreference(),String($('listen').checked));
+  checkInbox();
+};
+$('receiveFromBoth').onchange=()=>{
+  saveSharedPreference(receiveBothPreference,String($('receiveFromBoth').checked));
+  updateListenSetting();
+  checkInbox();
+};
+setInterval(checkInbox,8000);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)checkInbox();
+});
+async function sendRadioMessage(id,thread,text){
+  if(!canSendTo(thread,inboxFor(id),id))throw Error('Choose a saved channel or contact to send to.');
+  const [kind,key]=thread.split(':');
+  const isChannel=kind==='channel';
+  const limit=id.startsWith('meshcore:')?(isChannel?165:150):200;
+  if(new TextEncoder().encode(text).length>limit)throw Error('Message is limited to '+limit+' UTF-8 bytes.');
+  const result=await api('/api/action',{
+    action:isChannel?'send_chan_msg':'send_msg',args:isChannel?{chan:Number(key),msg:text}:{dst:key,msg:text},confirm:true
+  },id);
+  if(result.event!==(isChannel?'command_ok':'message_sent')){
+    const reason=result.data?.reason ?? result.data?.error_code ?? result.event ?? 'no reply';
+    throw Error('The radio did not confirm this send ('+reason+').');
+  }
+  const history=inboxFor(id);
+  const message=result.saved_message??{channel:isChannel?Number(key):undefined,peer:isChannel?undefined:key,text,time:Date.now(),out:true,localOnly:true};
+  if(!message.id||!history.messages.some(saved=>saved.id===message.id))history.messages.push(message);
+  saveInbox(id,history);
+  return result.dashboard_error;
+}
+$('compose').onsubmit=event=>{
+  event.preventDefault();
+  const text=$('draft').value.trim();
+  if(!text||!canSend())return;
+  const id=activeRadio,thread=active;
+  chatTask(async()=>{
+    const warning=await sendRadioMessage(id,thread,text);
+    $('draft').value='';
+    return ['The radio accepted the message.',warning].filter(Boolean).join(' ');
+  });
+};
+const operatorPanels=new Map(),operatorTasks=new Set();
+const operatorPageSize=60;
+let operatorReturnTab='Overview';
+
+const operatorSelectionKey=id=>'radio.dashboard.operatorConversation.'+id;
+function loadOperatorSelection(id){
+  try{
+    const saved=JSON.parse(localStorage.getItem(operatorSelectionKey(id)));
+    if(typeof saved?.thread==='string')return saved;
+  }catch{}
+  return {thread:'',channelName:null};
+}
+function operatorChannelName(thread,history){
+  return thread.startsWith('channel:')?(history.channels[thread.slice(8)]??null):null;
+}
+function operatorEndpoint(id){return id.substring(id.indexOf(':')+1);}
+function operatorIsWorking(id){return operatorTasks.has(operatorEndpoint(id));}
+function operatorBusyNotice(){
+  $('notice').className='muted';
+  $('notice').textContent='This radio is finishing an action in Operator Mode.';
+}
+function operatorShowsMessage(id,message,history){
+  const pane=operatorPanels.get(id);
+  return selected==='Operator Mode'&&!document.hidden&&pane
+    &&(!pane.conversation.value||pane.conversation.value===groupFor(message,history));
+}
+function updateOperatorStatuses(){
+  if(selected!=='Operator Mode')return;
+  for(const pane of operatorPanels.values()){
+    const {id}=pane.profile,connected=radioConnections.get(id),paused=pausedRadios.has(id);
+    const checking=receivingRadios.has(id),working=operatorIsWorking(id);
+    pane.status.textContent=paused?'Paused':connected===true?'Connected':connected===false?'Disconnected':'Checking connection';
+    pane.status.classList.toggle('online',connected===true&&!paused);
+    const checked=inboxChecks.get(id),unread=unreadByRadio.get(id)??readInbox(id).unread??0;
+    pane.activity.textContent=[
+      checking?'Checking inbox…':canReceiveAutomatically(id)?'Auto receive on':'Manual receive',
+      checked?'Last inbox check '+checked.toLocaleTimeString():'',
+      unread?unread+' new':''
+    ].filter(Boolean).join(' · ');
+    pane.connect.hidden=connected===true&&!paused;
+    pane.connect.disabled=working;
+    pane.receive.disabled=working||checking||paused;
+    pane.import.disabled=working||paused;
+    const canTransmit=canSendTo(pane.conversation.value,pane.history,id);
+    pane.send.disabled=working||paused||!canTransmit;
+    pane.draft.disabled=paused||!canTransmit;
+    pane.draft.placeholder=canTransmit?'Type a message':'Choose a channel or contact';
+  }
+}
+function updateOperatorHistory(id){
+  if(selected!=='Operator Mode')return;
+  const pane=operatorPanels.get(id);
+  if(!pane)return;
+  const history=pane.history=inboxFor(id);
+  const threads=new Set(Object.keys(history.channels).map(i=>'channel:'+i));
+  for(const key of Object.keys(history.contacts))threads.add('contact:'+key);
+  for(const message of history.messages)threads.add(groupFor(message,history));
+  const groups=[['Channels','channel'],['Direct messages','contact'],['Removed channels','archive']].map(([label,kind])=>{
+    const entries=[...threads].filter(thread=>thread.startsWith(kind+':')).map(thread=>{
+      const name=titleFor(thread,history);
+      return [thread,kind==='channel'?name+' · Slot '+thread.split(':')[1]:name];
+    });
+    if(kind==='channel')entries.sort((a,b)=>Number(a[0].split(':')[1])-Number(b[0].split(':')[1]));
+    else entries.sort((a,b)=>a[1].localeCompare(b[1]));
+    return [label,entries];
+  });
+  const options=JSON.stringify(groups);
+  if(options!==pane.options){
+    const {thread,channelName}=pane.savedSelection;
+    pane.conversation.replaceChildren(new Option('All messages',''));
+    for(const [label,entries] of groups){
+      if(!entries.length)continue;
+      const group=document.createElement('optgroup');
+      group.label=label;
+      for(const [value,text] of entries)group.append(new Option(text,value));
+      pane.conversation.append(group);
+    }
+    const sameChannel=operatorChannelName(thread,history)===channelName;
+    pane.conversation.value=threads.has(thread)&&sameChannel?thread:'';
+    pane.options=options;
+  }
+  const conversation=pane.conversation.value;
+  const matches=history.messages.filter(message=>!conversation||groupFor(message,history)===conversation)
+    .sort((a,b)=>a.time-b.time);
+  const visible=matches.slice(-pane.limit);
+  pane.older.hidden=matches.length<=pane.limit;
+  const signature=JSON.stringify([conversation,visible]);
+  if(signature!==pane.signature){
+    const log=pane.log,previousHeight=log.scrollHeight,previousTop=log.scrollTop;
+    const follow=pane.currentConversation!==conversation||previousHeight-log.clientHeight-previousTop<=20;
+    log.replaceChildren();
+    if(!visible.length){
+      const empty=document.createElement('p');
+      empty.className='muted';
+      empty.textContent=conversation?'No messages saved for this conversation.':'No messages saved for this radio.';
+      log.append(empty);
+    }
+    for(const message of visible)log.append(messageBubble(message,history,!conversation));
+    if(pane.loadingOlder)log.scrollTop=previousTop+log.scrollHeight-previousHeight;
+    else if(follow)log.scrollTop=log.scrollHeight;
+    else log.scrollTop=previousTop;
+    pane.loadingOlder=false;
+    pane.signature=signature;
+    pane.currentConversation=conversation;
+  }
+  updateOperatorStatuses();
+}
+async function operatorAction(pane,activity,work){
+  const {id}=pane.profile,endpoint=operatorEndpoint(id);
+  if(operatorTasks.has(endpoint))return;
+  if(id===activeRadio&&(pendingChannelChange||((busy||chatBusy)&&!automaticRadioRead))){
+    pane.feedback.className='operator-feedback error';
+    pane.feedback.textContent='This radio is completing another action. Try again when it finishes.';
+    return;
+  }
+  operatorTasks.add(endpoint);
+  pane.feedback.className='operator-feedback muted';
+  pane.feedback.textContent=activity;
+  updateOperatorStatuses();
+  updateChannelActionButtons();
+  try{
+    pane.feedback.textContent=await work()||'Inbox checked.';
+    radioConnections.set(id,true);
+  }catch(error){
+    pane.feedback.className='operator-feedback error';
+    pane.feedback.textContent=error.message;
+  }finally{
+    operatorTasks.delete(endpoint);
+    updateOperatorHistory(id);
+    updateRadioTools();
+    updateChannelActionButtons();
+    startQueuedChannelChange();
+  }
+}
+function createOperatorPanel(profile){
+  const card=document.createElement('article');
+  card.className='card operator-panel';
+  card.innerHTML=`<div class="row operator-toolbar">
+    <div><h2></h2><small class="operator-protocol"></small></div>
+    <span class="status"></span>
+  </div>
+  <div class="row operator-actions">
+    <button type="button" data-action="connect">Connect</button>
+    <button type="button" data-action="receive">Read inbox</button>
+    <button type="button" data-action="import">Import channels and contacts</button>
+  </div>
+  <div class="operator-status"></div>
+  <label>Conversation<select></select></label>
+  <button type="button" class="operator-older" hidden>Show older messages</button>
+  <div class="bubbles" role="log" aria-live="polite"></div>
+  <form class="compose"><label>Message<textarea rows="2" required></textarea></label><button class="primary" type="submit">Send</button></form>
+  <p class="operator-feedback muted" role="status"></p>`;
+  const find=selector=>card.querySelector(selector);
+  const pane={profile,card,history:inboxFor(profile.id),limit:operatorPageSize,savedSelection:loadOperatorSelection(profile.id),
+    status:find('.status'),activity:find('.operator-status'),feedback:find('.operator-feedback'),
+    conversation:find('select'),log:find('[role="log"]'),older:find('.operator-older'),draft:find('textarea'),send:find('[type="submit"]'),
+    connect:find('[data-action="connect"]'),receive:find('[data-action="receive"]'),import:find('[data-action="import"]')};
+  const {id,label}=profile;
+  card.setAttribute('aria-label',label+' radio console');
+  find('h2').textContent=label;
+  find('.operator-protocol').textContent=id.startsWith('meshcore:')?'MeshCore':'Meshtastic';
+  pane.conversation.setAttribute('aria-label','Conversation on '+label);
+  pane.log.setAttribute('aria-label','Message history on '+label);
+  pane.draft.setAttribute('aria-label','Message on '+label);
+  pane.send.setAttribute('aria-label','Send via '+label);
+  pane.conversation.onchange=()=>{
+    const thread=pane.conversation.value;
+    pane.savedSelection={thread,channelName:operatorChannelName(thread,inboxFor(id))};
+    saveSharedPreference(operatorSelectionKey(id),JSON.stringify(pane.savedSelection));
+    pane.limit=operatorPageSize;
+    if(!thread)markMessagesRead(id);
+    updateOperatorHistory(id);
+  };
+  pane.older.onclick=()=>{
+    pane.loadingOlder=true;
+    pane.limit+=operatorPageSize;
+    updateOperatorHistory(id);
+  };
+  pane.connect.onclick=()=>operatorAction(pane,'Connecting…',async()=>{
+    pausedRadios.delete(id);
+    if(id===activeRadio)autoOverview=true;
+    await readOverview(id);
+    return 'Connected.';
+  });
+  pane.receive.onclick=()=>operatorAction(pane,'Reading inbox…',()=>receiveInbox(false,id));
+  pane.import.onclick=()=>operatorAction(pane,'Importing channels and contacts…',()=>catalogImport(id));
+  find('form').onsubmit=event=>{
+    event.preventDefault();
+    const draft=pane.draft.value,text=draft.trim(),thread=pane.conversation.value;
+    if(!text||!canSendTo(thread,inboxFor(id),id)||pausedRadios.has(id))return;
+    operatorAction(pane,'Sending…',async()=>{
+      const warning=await sendRadioMessage(id,thread,text);
+      if(pane.draft.value===draft)pane.draft.value='';
+      return ['Accepted by '+label+'.',warning].filter(Boolean).join(' ');
+    });
+  };
+  return pane;
+}
+function renderOperatorMode(){
+  const section=$('operator');
+  for(const profile of profiles){
+    if(!operatorPanels.has(profile.id)){
+      const pane=createOperatorPanel(profile);
+      operatorPanels.set(profile.id,pane);
+      section.append(pane.card);
+    }
+    const pane=operatorPanels.get(profile.id);
+    updateOperatorHistory(profile.id);
+    if(!pane.conversation.value)markMessagesRead(profile.id);
+    if(!radioConnections.has(profile.id)){
+      api('/api/status',undefined,profile.id).then(({connected})=>{
+        radioConnections.set(profile.id,connected);
+        updateOperatorStatuses();
+      }).catch(()=>{});
+    }
+  }
+  checkInbox();
+}
+$('operatorMode').onclick=()=>{
+  if(selected==='Operator Mode'){
+    const returnTab=[...$('tabs').children].some(button=>button.textContent===operatorReturnTab);
+    tab(returnTab?operatorReturnTab:'Overview');
+    return;
+  }
+  operatorReturnTab=selected;
+  tab('Operator Mode');
+};
+
+let discovered=[];
+$('discoverRadios').onclick=async()=>{
+  $('discoverRadios').disabled=true;
+  $('notice').textContent='Looking for radios…';
+  try{
+    discovered=await api('/api/discover');
+    $('foundRadios').replaceChildren(new Option('Choose a device',''),...discovered.map((d,i)=>new Option(d.label+' · '+d.address,i)));
+    $('notice').textContent=discovered.length?'':'No devices detected. You can enter a COM port or Bluetooth address manually.';
+  }catch(e){$('notice').textContent=e.message;}
+  finally{$('discoverRadios').disabled=false;}
+};
+$('foundRadios').onchange=()=>{
+  const d=discovered[$('foundRadios').value];
+  if(!d)return;
+  $('radioLabel').value=d.label.slice(0,40);
+  $('radioTransport').value=d.transport;
+  $('radioAddress').value=d.address;
+  if(d.protocol)$('radioProtocol').value=d.protocol;
+};
+function populateRadios(){
+  const options=profiles.map(p=>new Option(p.label+' · '+(p.id.startsWith('meshcore:')?'MeshCore':'Meshtastic'),p.id));
+  $('radioPicker').replaceChildren(...(options.length?options:[new Option('No radios saved','')]));
+  $('radioPicker').value=activeRadio;
+  $('radioPicker').disabled=!profiles.length;
+  updateRadioTools();
+}
+async function selectRadio(id){
+  busy=true;
+  for(const control of ['refresh','disconnect'])$(control).disabled=true;
+  updateChannelActionButtons();
+  $('radioPicker').disabled=true;
+  $('switchRadio').disabled=true;
+  activeRadio=id;
+  $('radioPicker').value=id;
+  autoOverview=!pausedRadios.has(id);
+  saveSharedPreference('radio.dashboard.selected',id);
+  $('node').textContent=radioLabel();
+  $('protocol').textContent=(meshcoreMode()?'MeshCore':'Meshtastic')+(id.includes(':usb:')?' · USB serial':' · Bluetooth');
+  $('channelAdd').open=false;
+  updateChannelForm();
+  updateListenSetting();
+  $('notice').textContent='';
+  loadInbox();
+  resetPublicChannelSearch();
+  updateRadioTools();
+  const snapshot=overviewByRadio.get(id);
+  showCards(snapshot?.data,snapshot?.checkedAt);
+  try{
+    commands=await api('/api/catalog');
+    $('tabs').replaceChildren();
+    for(const group of ['Overview','Messages',...new Set(commands.map(c=>c.group))]){
+      const b=document.createElement('button');b.textContent=group;b.onclick=()=>tab(group);$('tabs').append(b);
+    }
+    tab(selected==='Operator Mode'?'Operator Mode':'Overview');
+    await status();
+  }catch(e){$('notice').textContent=e.message;}
+  finally{
+    busy=false;
+    $('radioPicker').disabled=false;
+    $('switchRadio').disabled=false;
+    for(const control of ['refresh','disconnect','operatorMode'])$(control).disabled=false;
+    updateChannelActionButtons();
+  }
+  refreshOverview();
+}
+$('radioPicker').onchange=()=>selectRadio($('radioPicker').value);
+$('switchRadio').onclick=()=>{
+  const other=otherRadio();
+  if(other&&!busy&&!chatBusy&&!pendingChannelChange)selectRadio(other.id);
+};
+function setRadioFormOpen(open){
+  $('radioFormPanel').hidden=!open;
+  $('addRadio').setAttribute('aria-expanded',String(open));
+  if(open)$('radioLabel').focus();
+}
+$('addRadio').onclick=()=>setRadioFormOpen($('radioFormPanel').hidden);
+$('radioFormPanel').onkeydown=event=>{
+  if(event.key!=='Escape')return;
+  event.preventDefault();
+  setRadioFormOpen(false);
+  $('addRadio').focus();
+};
+$('radioForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(busy||chatBusy)return;
+  const transport=$('radioTransport').value,address=$('radioAddress').value.trim().toUpperCase();
+  if(!(transport==='usb'?/^COM[1-9][0-9]*$/:/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/).test(address)){
+    $('notice').textContent='Enter a COM port such as COM4 or a Bluetooth address such as 00:11:22:33:44:55.';
+    return;
+  }
+  const id=$('radioProtocol').value+':'+transport+':'+address;
+  const label=$('radioLabel').value.trim();
+  if(!label)return;
+  const submit=$('radioForm').querySelector('[type="submit"]');
+  if(submit.disabled)return;
+  submit.disabled=true;
+  try{
+    await api('/api/dashboard-state',{op:'profile',id,label});
+  }catch(error){
+    $('notice').className='error';
+    $('notice').textContent='Could not save the shared radio profile: '+error.message;
+    return;
+  }finally{submit.disabled=false;}
+  const existing=profiles.find(p=>p.id===id);
+  if(existing)existing.label=label;
+  else profiles.push({id,label});
+  localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
+  $('radioForm').reset();
+  setRadioFormOpen(false);
+  populateRadios();
+  $('radioPicker').value=id;
+  selectRadio(id);
+};
+function legacyDashboardState(client){
+  const preferences={};
+  const keys=[operatorModePreference,'radio.dashboard.selected',keepRadiosPreference,receiveBothPreference];
+  for(const {id} of profiles){
+    keys.push(operatorSelectionKey(id),'radio.dashboard.listen.'+id);
+  }
+  for(const key of keys){
+    const value=localStorage.getItem(key);
+    if(value!==null)preferences[key]=value;
+  }
+  const inboxes=Object.fromEntries(profiles.map(({id})=>[id,readLegacyInbox(id)]));
+  return {op:'import',client,profiles,preferences,inboxes};
+}
+function applyDashboardState(state,initial=false){
+  const nextProfiles=Object.entries(state.profiles).map(([id,label])=>({id,label}));
+  const profilesChanged=nextProfiles.length&&JSON.stringify(profiles)!==JSON.stringify(nextProfiles);
+  if(profilesChanged){
+    profiles=nextProfiles;
+    localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
+  }
+  const updated=[];
+  for(const [id,history] of Object.entries(state.inboxes)){
+    const previous=readInbox(id);
+    const known=new Set(previous.messages.map(message=>message.id));
+    const arrivals=initial?0:history.messages.filter(message=>!message.out&&!known.has(message.id)
+      &&!(selected==='Messages'&&id===activeRadio)&&!operatorShowsMessage(id,message,history)).length;
+    const localOnly=previous.messages.filter(message=>message.localOnly);
+    const merged={...history,messages:[...history.messages,...localOnly],unread:(previous.unread||0)+arrivals};
+    saveInbox(id,merged);
+    unreadByRadio.set(id,merged.unread);
+    if(id===activeRadio)inbox=merged;
+    updated.push(id);
+  }
+  sharedRevision=state.revision;
+  if(initial){
+    for(const [key,value] of Object.entries(state.preferences))localStorage.setItem(key,value);
+    selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview';
+    $('keepRadiosRefreshed').checked=localStorage.getItem(keepRadiosPreference)==='true';
+    $('receiveFromBoth').checked=localStorage.getItem(receiveBothPreference)==='true';
+    const last=localStorage.getItem('radio.dashboard.selected');
+    activeRadio=profiles.some(profile=>profile.id===last)?last:profiles[0]?.id||'';
+    return;
+  }
+  if(profilesChanged){
+    populateRadios();
+    if(!activeRadio&&profiles.length){
+      selectRadio(profiles[0].id);
+      return;
+    }
+  }
+  if(selected==='Messages')renderChat();
+  if(selected==='Operator Mode'){
+    if(profilesChanged)renderOperatorMode();
+    else for(const id of updated)updateOperatorHistory(id);
+  }
+  updateRadioTools();
+}
+function sharedDashboardBusy(){
+  return busy||chatBusy||Boolean(pendingChannelChange)||operatorTasks.size>0||receivingRadios.size>0;
+}
+async function refreshSharedDashboard(){
+  if(!sharedReady||sharedSyncing||sharedDashboardBusy())return;
+  sharedSyncing=true;
+  try{
+    const state=await api('/api/dashboard-state?since='+sharedRevision);
+    if(!state.unchanged&&state.revision>=reportedRevision&&!sharedDashboardBusy())applyDashboardState(state);
+  }catch{}
+  finally{sharedSyncing=false;}
+}
+async function startDashboard(){
+  let client=localStorage.getItem('radio.dashboard.browserId');
+  if(!client){
+    client=crypto.randomUUID();
+    localStorage.setItem('radio.dashboard.browserId',client);
+  }
+  try{
+    let state=await api('/api/dashboard-state');
+    if(!state.migrations.includes(client))state=await api('/api/dashboard-state',legacyDashboardState(client));
+    applyDashboardState(state,true);
+    sharedReady=true;
+  }catch(error){
+    // Keep using this browser's cached state until the shared store is available.
+    console.warn('Shared dashboard state unavailable:',error.message);
+  }
+  populateRadios();
+  if(activeRadio)await selectRadio(activeRadio);
+  else $('notice').textContent='Choose Add radio to get started.';
+}
+startDashboard();
+setInterval(refreshSharedDashboard,3000);
+setInterval(refreshOverview,30000);
+</script></html>
+
+
+
