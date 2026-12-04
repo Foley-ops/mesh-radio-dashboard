@@ -10,7 +10,7 @@ call :ready
 if not errorlevel 1 goto open
 if not exist "%DASH_PY%" goto missing_runtime
 
-start "" /min "%DASH_PY%" "%~dp0bridge.py"
+start "" /min "%DASH_PY%" "%~dp0dashboard_launcher.py"
 for /L %%i in (1,1,15) do (
   call :ready
   if not errorlevel 1 goto open

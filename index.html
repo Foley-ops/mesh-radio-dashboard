@@ -25,9 +25,25 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 .radio-toolbar .radio-tools label{margin:0}
 .radio-form-panel{margin-top:12px}.radio-form-panel[hidden]{display:none}
 .radio-form-panel .row{align-items:flex-end}.radio-form-panel label{margin:0}
+#updateDialog{width:min(480px,calc(100% - 32px));box-sizing:border-box;padding:22px;color:var(--text,#edf6fc);background:#15202b;border:1px solid var(--line);border-radius:12px}
+#updateDialog::backdrop{background:rgba(5,10,15,.7)}
+#updateDialog h2{margin:0 0 12px}
+#updateDialog a{color:var(--accent)}
+#updateDialog .row{justify-content:flex-end;margin-top:18px}
+#updateDialog [hidden]{display:none}
 </style>
 <main>
-<header><div><div class="muted" id="protocol"></div><h1 id="node">Radio Dashboard</h1><div class="muted">Mesh radio dashboard</div></div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button></div></header>
+<header><div><div class="muted" id="protocol"></div><h1 id="node">Radio Dashboard</h1><div class="muted">Mesh radio dashboard</div></div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button><button id="updateCheck" type="button">Check for Updates</button></div></header>
+<dialog id="updateDialog" aria-labelledby="updateTitle">
+  <h2 id="updateTitle">Dashboard updates</h2>
+  <p id="updateVersion" class="muted"></p>
+  <p id="updateStatus" role="status"></p>
+  <p id="updateReleaseLine" hidden><a id="updateRelease" target="_blank" rel="noopener noreferrer">View release on GitHub</a></p>
+  <div class="row">
+    <button id="updateClose" type="button">Close</button>
+    <button id="updateInstall" type="button" class="primary" hidden>Install and restart</button>
+  </div>
+</dialog>
 <div class="radio-toolbar">
   <div class="radio-field">
     <label for="radioPicker">Radio</label>
@@ -144,7 +160,7 @@ function saveSharedPreference(key,value){
 }
 
 async function api(path,body,radio=activeRadio){
-  if(radio&&path.startsWith('/api/')&&!path.startsWith('/api/dashboard-state')){
+  if(radio&&path.startsWith('/api/')&&!path.startsWith('/api/dashboard-state')&&!path.startsWith('/api/updates/')){
     if(body)body={...body,radio};
     else path+='?radio='+encodeURIComponent(radio);
   }
@@ -153,6 +169,97 @@ async function api(path,body,radio=activeRadio){
   if(!res.ok) throw Error(data.error);
   if(Number.isInteger(data.dashboard_revision))reportedRevision=Math.max(reportedRevision,data.dashboard_revision);
   return data;
+}
+const updateDialog=$('updateDialog');
+let installVersion=null;
+let updateRunning=false;
+function updateStatus(message,error=false){
+  $('updateStatus').textContent=message;
+  $('updateStatus').className=error?'error':'';
+}
+function resetUpdateDialog(){
+  installVersion=null;
+  $('updateVersion').textContent='';
+  $('updateReleaseLine').hidden=true;
+  $('updateInstall').hidden=true;
+  if(!updateDialog.open)updateDialog.showModal();
+}
+function setUpdateRunning(running){
+  updateRunning=running;
+  $('updateClose').disabled=running;
+  $('updateInstall').disabled=running;
+}
+$('updateClose').onclick=()=>updateDialog.close();
+updateDialog.addEventListener('cancel',event=>{
+  if(updateRunning)event.preventDefault();
+});
+$('updateCheck').onclick=async()=>{
+  resetUpdateDialog();
+  updateStatus('Checking GitHub for updates…');
+  try{
+    const result=await api('/api/updates/check');
+    $('updateVersion').textContent='Installed version '+result.current;
+    $('updateRelease').href=result.release_url;
+    $('updateReleaseLine').hidden=false;
+    if(!result.available){
+      updateStatus('No newer version is available on GitHub. The latest release is '+result.latest+'.');
+      return;
+    }
+    if(!result.managed){
+      updateStatus('Version '+result.latest+' is available. Open the dashboard with Open Dashboard.cmd to install it here.');
+      return;
+    }
+    installVersion=result.latest;
+    updateStatus('Version '+result.latest+' is available. Installation restarts the dashboard and keeps your saved radio data.');
+    $('updateInstall').hidden=false;
+  }catch(error){updateStatus(error.message,true);}
+};
+function hasUnfinishedForm(){
+  return [...document.querySelectorAll('textarea')].some(field=>field.value.trim())
+    || ['radioLabel','radioAddress','newChannelName','newChannelKey'].some(id=>$(id).value.trim());
+}
+async function waitForDashboardUpdate(target){
+  const deadline=Date.now()+250000;
+  while(Date.now()<deadline){
+    await new Promise(resolve=>setTimeout(resolve,1100));
+    let status;
+    try{status=await api('/api/updates/status');}catch{continue;}
+    if(status.current===target&&!status.awaiting_activation){
+      sessionStorage.setItem('radio.dashboard.completedUpdate',target);
+      location.reload();
+      return;
+    }
+    if(status.phase==='failed')throw Error(status.error);
+    if(status.phase==='idle'&&status.last_update?.phase==='failed'&&status.last_update.target===target){
+      throw Error(status.last_update.message);
+    }
+    updateStatus(status.phase==='restarting'?'Restarting the dashboard…':'Downloading and verifying the update…');
+  }
+  throw Error('The dashboard update is taking longer than expected. Reopen the dashboard to check its version.');
+}
+$('updateInstall').onclick=async()=>{
+  if(updateRunning||!installVersion)return;
+  if(hasUnfinishedForm()){
+    updateStatus('Finish or clear any message drafts or unsaved radio or channel changes first.',true);
+    return;
+  }
+  const target=installVersion;
+  setUpdateRunning(true);
+  updateStatus('Starting the update…');
+  try{
+    await api('/api/updates/install',{version:target,confirm:true});
+    await waitForDashboardUpdate(target);
+  }catch(error){
+    setUpdateRunning(false);
+    updateStatus(error.message,true);
+  }
+};
+const completedUpdate=sessionStorage.getItem('radio.dashboard.completedUpdate');
+if(completedUpdate){
+  sessionStorage.removeItem('radio.dashboard.completedUpdate');
+  resetUpdateDialog();
+  $('updateVersion').textContent='Installed version '+completedUpdate;
+  updateStatus('The dashboard has been updated.');
 }
 const units={level:'mV',battery_mv:'mV',noise_floor:'dBm',last_rssi:'dBm',last_snr:'dB',radio_freq:'MHz',radio_bw:'kHz',tx_power:'dBm',max_tx_power:'dBm',used_kb:'KB',total_kb:'KB',uptime_secs:'s',tx_air_secs:'s',rx_air_secs:'s'};
 function storageFreePercent(data){

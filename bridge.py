@@ -15,6 +15,7 @@ from bleak import BleakClient, BleakScanner
 from meshcore import MeshCore
 from meshtastic_radio import MeshtasticRadio, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_store import DashboardStore
+from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, UpdateError, UpdateManager
 
 PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
 URL = f"http://127.0.0.1:{PORT}"
@@ -33,6 +34,7 @@ loop = asyncio.new_event_loop()
 radios = {}
 locks = {}
 dashboard = None
+updates = None
 
 
 def profile(value):
@@ -318,6 +320,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.reply({"error": "Local access only."}, 403)
         parsed = urlsplit(self.path)
+        if parsed.path == "/api/updates/status":
+            return self.reply(updates.status())
+        if parsed.path == "/api/updates/check":
+            try:
+                return self.reply(updates.check())
+            except UpdateError as error:
+                return self.reply({"error": str(error)}, 503)
         if parsed.path == "/api/dashboard-state":
             try:
                 since = parse_qs(parsed.query).get("since", [None])[0]
@@ -353,15 +362,34 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get_content_type() != "application/json":
             return self.reply({"error": "Local JSON requests only."}, 403)
+        if self.path == "/api/updates/install":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 8192:
+                    raise ValueError("Invalid request size.")
+                request = json.loads(self.rfile.read(length))
+                updates.start(request.get("version"), request.get("confirm"))
+                return self.reply({"accepted": True}, 202)
+            except (AttributeError, ValueError, UpdateError) as error:
+                return self.reply({"error": str(error)}, 400)
         if self.path not in {"/api/action", "/api/dashboard-state"}:
             return self.reply({"error": "Route unavailable."}, 404)
-        work = None
+        length_limit = 32 * 1024 * 1024 if self.path == "/api/dashboard-state" else 8192
         try:
             length = int(self.headers.get("Content-Length", 0))
-            limit = 32 * 1024 * 1024 if self.path == "/api/dashboard-state" else 8192
-            if not 0 < length <= limit:
+            if not 0 < length <= length_limit:
                 raise ValueError("Invalid request size.")
             request = json.loads(self.rfile.read(length))
+        except ValueError as error:
+            return self.reply({"error": str(error)}, 400)
+        with updates.operation() as allowed:
+            if not allowed:
+                return self.reply({"error": "The dashboard is restarting to install an update. Try again shortly."}, 503)
+            self.apply_request(request)
+
+    def apply_request(self, request):
+        work = None
+        try:
             if self.path == "/api/dashboard-state":
                 return self.reply(update_dashboard(request))
             action = request["action"]
@@ -378,11 +406,35 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": str(exc) or exc.__class__.__name__}, 400)
 
 
-if __name__ == "__main__":
-    dashboard = DashboardStore(Path(os.environ["LOCALAPPDATA"]) / "MeshCoreDashboard" / "dashboard.sqlite3")
+async def disconnect_radios():
+    await asyncio.gather(*(close(key) for key in list(radios)), return_exceptions=True)
+
+
+def run_server():
+    global dashboard, updates
+    dashboard = DashboardStore(DATA_DIR / "dashboard.sqlite3")
     catalog()
     threading.Thread(target=loop.run_forever, daemon=True).start()
+    restart_requested = threading.Event()
+    handover = os.environ.get("MESH_DASHBOARD_UPDATE_REQUEST")
+    activation = os.environ.get("MESH_DASHBOARD_UPDATE_ACTIVATION")
     with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:
+        def restart():
+            closing = asyncio.run_coroutine_threadsafe(disconnect_radios(), loop)
+            try:
+                closing.result(timeout=12)
+            except TimeoutError:
+                closing.cancel()
+            restart_requested.set()
+            server.shutdown()
+
+        updates = UpdateManager(DATA_DIR, Path(handover) if handover else None,
+                                Path(activation) if activation else None, dashboard.backup, restart)
         print(URL, flush=True)
         server.serve_forever()
+    return RESTART_EXIT_CODE if restart_requested.is_set() else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_server())
 

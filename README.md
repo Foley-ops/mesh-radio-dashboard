@@ -23,6 +23,19 @@ Keep the `runtime` folder beside **Open Dashboard.cmd** when moving the app.
 If a previous release's bridge is still running, the launcher can reopen
 it. The bundled runtime starts on the next fresh launch.
 
+## Update the dashboard
+
+Use **Check for Updates** in the dashboard header. If GitHub has a newer
+Windows x64 ZIP, choose **Install and restart**. The app verifies GitHub's
+checksum, installs the new version beside the previous one, and backs up
+the saved database before restarting. If the new version fails to start,
+the previous version reopens.
+
+Your profiles, messages, and Operator Mode preferences are in the shared
+local database. Keep your existing launcher in its folder so it can open
+the currently installed version. If you run the bridge directly for
+development, use **Open Dashboard.cmd** to install updates from the UI.
+
 ## Channels and messages
 
 In **Messages**, use **Import channels and contacts** to load conversations

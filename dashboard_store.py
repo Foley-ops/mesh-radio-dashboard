@@ -33,6 +33,12 @@ class DashboardStore:
             db.execute("INSERT INTO dashboard SELECT 0, ? WHERE NOT EXISTS (SELECT 1 FROM dashboard)",
                        (encode(initial),))
 
+    def backup(self, destination):
+        with closing(sqlite3.connect(self.path)) as db, closing(sqlite3.connect(destination)) as copy:
+            db.backup(copy)
+            if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("The dashboard backup could not be verified.")
+
     def snapshot(self, since=None):
         with closing(sqlite3.connect(self.path)) as db:
             revision, raw = db.execute("SELECT revision, value FROM dashboard").fetchone()
