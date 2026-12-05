@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import json
+from math import isfinite
 import os
 import re
 from pathlib import Path
@@ -17,8 +18,9 @@ from urllib.parse import urlsplit, parse_qs
 from bleak import BleakClient, BleakScanner
 from meshcore import MeshCore
 from meshcore.events import EventType
-from meshtastic_radio import MeshtasticRadio, ACTIONS as MESHTASTIC_ACTIONS
+from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_store import DashboardStore
+from channel_library import ACTIONS as CHANNEL_LIBRARY_ACTIONS, ChannelLibrary, save_manual_channel
 from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, UpdateManager
 
 PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
@@ -90,6 +92,23 @@ def clean(value):
     return value
 
 
+def node_details(value):
+    """Expose radio-reported fields without SDK copies or authentication fields."""
+    if isinstance(value, dict):
+        return {str(key): node_details(item) for key, item in value.copy().items()
+                if str(key).replace("_", "").casefold() not in {
+                    "raw", "blepin", "privatekey", "channelsecret", "channelkey",
+                    "psk", "presharedkey", "password", "passkey", "sessionpasskey",
+                }}
+    if isinstance(value, (list, tuple)):
+        return [node_details(item) for item in value]
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    if isinstance(value, (bool, int, float, str, bytes)):
+        return clean(value)
+    return None
+
+
 async def connect(key):
     if connected(key):
         return radios[key]
@@ -122,15 +141,70 @@ async def connect(key):
     return radio
 
 
-async def read_meshcore_secondary_slot(commands, channel_idx):
-    if type(channel_idx) is not int or not 1 <= channel_idx <= 255:
-        raise ValueError("Choose a secondary channel slot.")
+async def read_meshcore_slot(commands, channel_idx):
     result = clean(await commands.get_channel(channel_idx))
-    data = result["data"]
-    if (result["event"] != "channel_info" or data.get("channel_idx") != channel_idx
+    data = (result or {}).get("data") or {}
+    if ((result or {}).get("event") != "channel_info" or data.get("channel_idx") != channel_idx
             or not isinstance(data.get("channel_name"), str)):
         raise RuntimeError(f"The radio did not return channel slot {channel_idx}.")
     return data["channel_name"]
+
+
+async def read_meshcore_secondary_slot(commands, channel_idx):
+    if type(channel_idx) is not int or not 1 <= channel_idx <= 255:
+        raise ValueError("Choose a secondary channel slot.")
+    return await read_meshcore_slot(commands, channel_idx)
+
+
+SCOPE_RESET_WARNING = ("The radio’s default scope could not be restored. "
+                       "Check the connection before sending again.")
+
+
+async def restore_meshcore_scope(commands, radio_id):
+    reply = await commands.set_flood_scope(None)
+    if reply is None or reply.type != EventType.OK:
+        raise RuntimeError(SCOPE_RESET_WARNING)
+    await asyncio.to_thread(dashboard.mark_scope_reset, radio_id, False)
+
+
+async def recover_meshcore_scope(commands, radio_id):
+    if dashboard is not None and await asyncio.to_thread(dashboard.scope_reset_pending, radio_id):
+        await restore_meshcore_scope(commands, radio_id)
+
+
+async def send_scoped_channel(commands, radio_id, setting, args):
+    inspect.signature(commands.send_chan_msg).bind(**args)
+    slot = args["chan"]
+    if await read_meshcore_slot(commands, slot) != setting["name"]:
+        raise ValueError("This slot now contains a different channel. Import channels and contacts before sending.")
+    scope = setting["scope"]
+    minimum_version = 12 if scope == "*" else 8
+    query = await commands.send_device_query()
+    version = (query.payload or {}).get("fw ver") if query is not None else None
+    if type(version) is not int:
+        raise RuntimeError("The radio did not report its scope support. Check the radio connection and try again.")
+    if version < minimum_version:
+        mode = "Unscoped" if scope == "*" else "Named region"
+        raise RuntimeError(f"This MeshCore firmware does not support {mode}. Update the firmware or choose Radio default.")
+    # The companion keeps this override in RAM. Leave a recovery record across bridge restarts.
+    await asyncio.to_thread(dashboard.mark_scope_reset, radio_id, True)
+    restored = False
+    try:
+        reply = await (commands.force_unscoped() if scope == "*" else commands.set_flood_scope("#" + scope))
+        if reply is None or reply.type != EventType.OK:
+            raise RuntimeError("The radio did not accept the selected region scope. Check the connection and firmware.")
+        result = clean(await commands.send_chan_msg(**args))
+    finally:
+        try:
+            await restore_meshcore_scope(commands, radio_id)
+            restored = True
+        except Exception:
+            print(SCOPE_RESET_WARNING, file=sys.stderr, flush=True)
+    if result is None:
+        raise RuntimeError("The radio did not confirm the send. Check your connection and message history.")
+    if not restored:
+        result["scope_warning"] = SCOPE_RESET_WARNING
+    return result
 
 
 async def remove_meshcore_channel(commands, channel_idx: int, channel_name: str):
@@ -154,7 +228,7 @@ async def scan_nodes(key):
     if key[0] == "meshtastic":
         async with lock:
             radio = await connect(key)
-            return await asyncio.to_thread(radio.scan_nodes)
+            return node_details(await asyncio.to_thread(radio.scan_nodes))
     if endpoint in node_scans:
         raise RuntimeError("This radio is already listening for discovery replies.")
     node_scans.add(endpoint)
@@ -176,6 +250,7 @@ async def scan_nodes(key):
 
         async with lock:
             radio = await connect(key)
+            await recover_meshcore_scope(radio.commands, ":".join(key))
             subscription = radio.subscribe(
                 EventType.DISCOVER_RESPONSE, collect,
                 attribute_filters={"tag": tag.to_bytes(4, "little").hex()},
@@ -187,24 +262,41 @@ async def scan_nodes(key):
 
         # Replies are unsolicited notifications. Keep the radio available for inbox and other commands.
         await asyncio.sleep(DISCOVERY_SECONDS)
+        radio.unsubscribe(subscription)
+        subscription = None
         if not radio.is_connected:
             raise RuntimeError("The radio disconnected before the scan finished.")
+        if not replies:
+            return {"event": "nearby_nodes", "data": {"nodes": []}}
+
+        contacts = {**radio.pending_contacts, **radio.contacts}
+        if radio.contacts_dirty:
+            try:
+                async with lock:
+                    if radio.is_connected:
+                        result = await asyncio.wait_for(radio.commands.get_contacts(), timeout=6)
+                        if result is not None and result.type == EventType.CONTACTS:
+                            contacts.update(result.payload)
+            except Exception as error:
+                print(f"Nearby scan contact lookup failed: {type(error).__name__}", file=sys.stderr, flush=True)
+
         names = {}
         if dashboard is not None:
             state = await asyncio.to_thread(dashboard.snapshot)
             inbox = state["inboxes"].get(":".join(key), {})
             names.update(inbox.get("contacts", {}))
-        for contacts in (radio.contacts, radio.pending_contacts):
-            names.update({node_id: contact["adv_name"] for node_id, contact in contacts.items()
-                          if contact.get("adv_name")})
+        known_keys = contacts.keys() | names.keys()
         for node_id, node in replies.items():
-            if node_id in names:
-                node["name"] = names[node_id]
-            elif len(node_id) == 16:
-                matches = [name for public_key, name in names.items() if public_key.startswith(node_id)]
+            matched_key = node_id
+            if len(node_id) == 16 and node_id not in known_keys:
+                matches = [public_key for public_key in known_keys if public_key.startswith(node_id)]
                 if len(matches) == 1:
-                    node["name"] = matches[0]
-        return {"event": "nearby_nodes", "data": {"nodes": list(replies.values())}}
+                    matched_key = matches[0]
+            contact = contacts.get(matched_key)
+            if contact:
+                node["details"] = contact
+            node["name"] = (contact or {}).get("adv_name") or names.get(matched_key)
+        return node_details({"event": "nearby_nodes", "data": {"nodes": list(replies.values())}})
     finally:
         node_scans.discard(endpoint)
         if subscription is not None:
@@ -216,6 +308,20 @@ async def execute(key, action, args):
         return await scan_nodes(key)
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
     async with locks.setdefault(key[1:], asyncio.Lock()):
+        if action in {"get_lora_settings", "set_lora_settings"}:
+            return await meshtastic_lora_settings(key, action, args)
+        if action in CHANNEL_LIBRARY_ACTIONS:
+            library = ChannelLibrary(dashboard, key, await connect(key))
+            if action == "scan_channel_library":
+                return await library.scan()
+            if action == "unload_library_channel":
+                return await library.change(args["slot"], args["expected"])
+            return await library.change(args["slot"], args["expected"], args["channel_id"])
+        if action == "send_chan_msg":
+            name = args.pop("expected_channel_name", None)
+            channel_id = args.pop("expected_channel_id", None)
+            if dashboard is not None and isinstance(name, str):
+                await asyncio.to_thread(dashboard.verify_channel_destination, ":".join(key), args.get("chan"), name, channel_id)
         result = await execute_command(key, action, args)
         if dashboard is None:
             return result
@@ -224,6 +330,50 @@ async def execute(key, action, args):
         except Exception as exc:
             print(f"Local dashboard history write failed: {type(exc).__name__}", file=sys.stderr, flush=True)
             return {**result, "dashboard_error": "The radio replied, but the shared dashboard data could not be saved."}
+
+
+async def reconnect_meshtastic_lora(key):
+    await close(key)
+    device = await connect(key)
+    return device, device.just_connected_lora_settings()
+
+
+async def meshtastic_lora_settings(key, action, args):
+    if key[0] != "meshtastic":
+        raise ValueError("These LoRa settings are available for Meshtastic radios.")
+    device = await connect(key)
+    if action == "get_lora_settings":
+        try:
+            saved = await asyncio.to_thread(device.read_lora_settings)
+        except Exception:
+            try:
+                _, saved = await reconnect_meshtastic_lora(key)
+            except Exception:
+                raise RuntimeError("Could not read LoRa settings after reconnecting. Check the radio’s Bluetooth connection, then try Read settings again.") from None
+        return lora_config_view(saved)
+    expected, changed = await asyncio.to_thread(device.write_lora_settings, **args)
+    if not changed:
+        return expected
+
+    requested = ("region", "preset", "frequency_slot", "frequency_override")
+    verified = None
+    for attempt in range(2):
+        try:
+            saved = await asyncio.to_thread(device.read_lora_settings)
+        except Exception:
+            try:
+                # The radio may restart after applying the write. Reconnect without resending it.
+                device, saved = await reconnect_meshtastic_lora(key)
+            except Exception:
+                break
+        verified = lora_config_view(saved)
+        if all(verified["settings"][field] == expected["settings"][field] for field in requested):
+            return verified
+        if attempt == 0:
+            await asyncio.sleep(0.4)
+    if verified is not None:
+        raise RuntimeError("The radio reported different LoRa settings after saving. Read its current settings before retrying.")
+    raise RuntimeError("The settings were sent, but the radio did not confirm them. Read the settings again before retrying.")
 
 
 async def execute_command(key, action, args):
@@ -243,6 +393,16 @@ async def execute_command(key, action, args):
     if action == "overview":
         return {name: await run(name, {}) for name in OVERVIEW if name in supported}
     if key[0] == "meshcore":
+        radio_id = ":".join(key)
+        if action not in READ and action != "get_msg":
+            await recover_meshcore_scope(device.commands, radio_id)
+        if action == "send_chan_msg" and dashboard is not None:
+            slot = args.get("chan")
+            if type(slot) is not int or not 0 <= slot <= 255:
+                raise ValueError("Choose a channel slot from 0 to 255.")
+            setting = await asyncio.to_thread(dashboard.channel_scope, radio_id, slot)
+            if setting:
+                return await send_scoped_channel(device.commands, radio_id, setting, args)
         if action == "remove_channel":
             return await remove_meshcore_channel(device.commands, **args)
         if action == "set_channel":
@@ -380,10 +540,23 @@ def update_dashboard(request):
                    for key, history in request.get("inboxes", {}).items()}
         dashboard.migrate(client, profiles, prefs, inboxes)
         return dashboard.snapshot()
+    if op == "save_library_channel":
+        radio = ":".join(profile(request["radio"]))
+        return save_manual_channel(dashboard, radio, request["name"], request.get("key", ""))
     if op == "preferences":
         revision = dashboard.set_preferences(validated_preferences(request.get("preferences", {})))
     elif op == "profile":
         revision = dashboard.set_profile(":".join(profile(request["id"])), validated_radio_label(request["label"]))
+    elif op == "channel_scope":
+        key = profile(request["radio"])
+        slot, name, scope = request["slot"], request["channel_name"], request["scope"]
+        if key[0] != "meshcore":
+            raise ValueError("Region scope is available for MeshCore channels.")
+        if type(slot) is not int or not 0 <= slot <= 255 or not isinstance(name, str) or not name:
+            raise ValueError("Choose a saved channel.")
+        if not isinstance(scope, str) or not re.fullmatch(r"(?:[a-z0-9-]{1,29}|\*)?", scope):
+            raise ValueError("Use 1 to 29 lowercase letters, numbers or hyphens for a region name.")
+        revision = dashboard.set_channel_scope(":".join(key), str(slot), name, scope)
     else:
         raise ValueError("Unknown dashboard update.")
     return {"dashboard_revision": revision}
@@ -420,6 +593,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dashboard.snapshot(int(since) if since is not None else None))
             except (ValueError, TypeError):
                 return self.reply({"error": "Invalid dashboard revision."}, 400)
+        if parsed.path == "/api/channel-library":
+            try:
+                radio = active_profile(parse_qs(parsed.query).get("radio", [None])[0])
+                return self.reply(dashboard.channel_library(":".join(profile(radio))))
+            except ValueError as error:
+                return self.reply({"error": str(error)}, 400)
         if parsed.path == "/":
             page = Path(__file__).with_name("index.html").read_bytes()
             page = page.replace(b"@@APP_VERSION@@", escape(VERSION).encode("ascii"))
@@ -485,10 +664,11 @@ class Handler(BaseHTTPRequestHandler):
             args = request.get("args", {})
             key = profile(active_profile(request.get("radio")))
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
-            if (transmits or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
+            changes_radio = action in {"load_library_channel", "unload_library_channel", "set_lora_settings"}
+            if (transmits or changes_radio or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
                 raise ValueError("Confirm this action before sending it to the radio.")
             work = asyncio.run_coroutine_threadsafe(execute(key, action, args), loop)
-            self.reply(work.result(timeout=65))
+            self.reply(work.result(timeout=240 if action == "scan_channel_library" else 65))
         except TimeoutError:
             if work is not None:
                 work.cancel()

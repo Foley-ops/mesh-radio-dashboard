@@ -18,7 +18,7 @@ RUNTIME_URL = "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-am
 RUNTIME_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
 SOURCE_FILES = (
     "LICENSE", "README.md", "Open Dashboard.cmd", "bridge.py", "build_windows_zip.py",
-    "dashboard_store.py", "dashboard_launcher.py", "dashboard_updates.py", "index.html",
+    "channel_library.py", "dashboard_store.py", "dashboard_launcher.py", "dashboard_updates.py", "index.html",
     "meshtastic_radio.py", "requirements.txt", "VERSION",
 )
 THIRD_PARTY_SOURCES = (

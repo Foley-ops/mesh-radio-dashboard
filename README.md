@@ -23,6 +23,8 @@ Keep the `runtime` folder beside **Open Dashboard.cmd** when moving the app.
 If a previous release's bridge is still running, the launcher can reopen
 it. The bundled runtime starts on the next fresh launch.
 
+Click **Help** in the dashboard header for setup and messaging instructions.
+
 ## Update the dashboard
 
 Use **Check for Updates** in the dashboard header. If GitHub has a newer
@@ -54,6 +56,46 @@ channel's existing shared key or generate a key for a new channel and save
 it before closing the form. The dashboard checks the slot before writing.
 Secondary channels can be removed from the conversation list. Their saved
 messages remain under **Removed channels**.
+
+For each MeshCore channel, open **Region scope** in **Messages** or
+**Operator Mode**, choose a scope, and click **Save scope**. **Radio default**
+uses the radio’s setting. **Named region** uses the region name configured
+by your local mesh. **Unscoped** sends without a region filter and requires
+MeshCore companion firmware that supports overriding the radio’s default.
+The dashboard remembers the choice separately for each channel on each
+radio. It applies to outgoing channel messages across your browsers.
+
+### Keep more channels than your radio can hold
+
+Open **Channels** and click **Read & import channels**. The slot list shows
+what your selected radio reported, including its capacity and which slots
+are empty. The scan adds restorable channels to **Saved channels** and
+reports how many were already present. The same channel name and shared
+key are saved once per radio. The primary slot stays protected.
+
+- **Save a new channel** adds a configuration to the library without using
+  a slot.
+- **Unload** frees a secondary slot and keeps its configuration and saved
+  messages. Reloading the same channel restores those messages to its
+  conversation.
+- Choose **Load** beside a saved channel and pick an empty slot or replace
+  a loaded secondary channel. A swap keeps the outgoing channel in the
+  library. Read the slots again after changing channels from another app.
+
+Each radio has its own library. The dashboard database and its local
+backups contain the saved channel keys. Keep those files private.
+
+### Set the Meshtastic modem preset
+
+Select a Meshtastic radio and open **Settings**. The **Meshtastic LoRa
+settings** panel reads the radio's region, modem preset, and frequency
+slot. Pick the settings used by your local mesh. A frequency slot of
+`0` lets the radio choose the slot automatically. Frequency slots are
+separate from the messaging slots listed in **Channels**.
+
+Click **Save LoRa settings** and confirm the change. The dashboard reads
+the settings back from the radio and reports whether the change was
+verified. The same settings apply across that radio's messaging channels.
 
 ## Several radios
 
@@ -93,6 +135,30 @@ directory under `runtime/packages`.
 
 Source archives for the bundled Meshtastic and Certifi packages are in
 `third-party-source`.
+
+## Develop the dashboard
+
+Use Windows x64 and Python 3.14 to work with the dependencies pinned for
+the portable release. Open a dedicated PowerShell window in this checkout
+and run the following commands to use a separate development database and
+port.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:LOCALAPPDATA = Join-Path $env:TEMP 'MeshRadioTool-dev'
+$env:MESH_DASHBOARD_PORT = '8875'
+.\.venv\Scripts\python.exe bridge.py
+```
+
+Open [the development dashboard](http://127.0.0.1:8875/). You can set up
+test radios in this instance. Stop the bridge with Ctrl+C and close the dedicated PowerShell window when done.
+
+For a dependency-free Python syntax check in either environment, run:
+
+```text
+python -m compileall -q bridge.py build_windows_zip.py channel_library.py dashboard_launcher.py dashboard_store.py dashboard_updates.py meshtastic_radio.py
+```
 
 ## License
 
