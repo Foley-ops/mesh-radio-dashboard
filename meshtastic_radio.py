@@ -2,11 +2,12 @@
 """Map Meshtastic's client API to the dashboard's common operations."""
 from base64 import b64decode
 from binascii import Error as Base64Error
+from functools import cache
 from math import isfinite
 from queue import Queue, Empty
 import re
 import sys
-from threading import Event
+from threading import Event, Thread, current_thread
 from meshtastic.protobuf import admin_pb2, channel_pb2
 from pubsub import pub
 
@@ -17,6 +18,53 @@ QUEUE_LIMIT = 500
 
 def event(event_type, **data):
     return {"event": event_type, "data": data}
+
+
+@cache
+def bluetooth_interface():
+    """BLEInterface whose close() can safely run again from the library's own disconnect callback."""
+    from meshtastic.ble_interface import BLEInterface
+
+    class DashboardBLEInterface(BLEInterface):
+        # Works around meshtastic/python issue #921, fixed upstream by PR #976 (merged 2026-11-20, not in
+        # 2.7.11). Remove this class once the bundled meshtastic release includes that fix.
+        _closing = False
+        _exit_handler = None  # Not set yet when setup fails after the radio connected.
+
+        def close(self):
+            # BLEInterface passes close() to bleak as its disconnect callback, and bleak calls that on
+            # the client's event loop thread. close() then waits for a disconnect on that same loop,
+            # which never finishes. Close once, and never from the loop's own thread.
+            if self._closing:
+                return
+            self._closing = True
+            client = getattr(self, "client", None)
+            if client is not None and current_thread() is getattr(client, "_eventThread", None):
+                # The radio dropped the link by itself. Finish closing on another thread.
+                Thread(target=super().close, name="BLEClose", daemon=True).start()
+                return
+            try:
+                super().close()
+            except BaseException:
+                self._closing = False  # Let a later close() try again, as upstream does.
+                raise
+
+    return DashboardBLEInterface
+
+
+def open_interface(interface_class, **options):
+    """Create a Meshtastic interface. If setup fails partway, close it, because a half-built
+    interface keeps the Bluetooth link or serial port open and blocks every later attempt."""
+    interface = interface_class.__new__(interface_class)
+    try:
+        interface.__init__(**options)
+    except BaseException:
+        try:
+            interface.close()
+        except Exception:
+            pass
+        raise
+    return interface
 
 
 def received_hops(packet):
@@ -55,12 +103,14 @@ class MeshtasticRadio:
         try:
             if transport == "usb":
                 from meshtastic.serial_interface import SerialInterface
-                self.interface = SerialInterface(devPath=address, timeout=20)
+                self.interface = open_interface(SerialInterface, devPath=address, timeout=20)
             else:
-                from meshtastic.ble_interface import BLEInterface
-                self.interface = BLEInterface(address=address, timeout=20)
-        except Exception:
+                self.interface = open_interface(bluetooth_interface(), address=address, timeout=20)
+        except Exception as error:
             pub.unsubscribe(self.receive, "meshtastic.receive.text")
+            if getattr(error, "kind", None) == "device_not_found":
+                raise RuntimeError("The Meshtastic radio isn't advertising over Bluetooth. Check that it's on "
+                                   "and in range, and disconnect any other app or phone using it.") from error
             raise
 
     @property

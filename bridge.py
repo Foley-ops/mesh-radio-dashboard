@@ -57,6 +57,7 @@ GROUPS = {
 READ = set(GROUPS["Readings"].split()) | {"get_contacts", "get_advert_path", "get_channel"}
 LABELS = dict(send_appstart="Node profile", send_device_query="Firmware and hardware", get_bat="Battery and storage", get_time="Radio clock", get_msg="Read next inbox message", send_msg="Send direct message", send_chan_msg="Send channel message", send_advert="Broadcast node announcement")
 ACTIONS = {name: group for group, names in GROUPS.items() for name in names.split()}
+CLOSE_TIMEOUT = 15
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
 loop = asyncio.new_event_loop()
 radios = {}
@@ -100,7 +101,15 @@ def connected(key):
 async def close(key):
     device = radios.pop(key, None)
     if isinstance(device, MeshtasticRadio):
-        await asyncio.to_thread(device.close)
+        # Close on a daemon thread with a time limit, so a radio library that never returns can
+        # neither hold this radio's lock nor keep the dashboard from exiting.
+        closing = threading.Thread(target=device.close, name="MeshtasticClose", daemon=True)
+        closing.start()
+        deadline = time() + CLOSE_TIMEOUT
+        while closing.is_alive() and time() < deadline:
+            await asyncio.sleep(0.05)
+        if closing.is_alive():
+            print("A Meshtastic radio did not finish disconnecting.", file=sys.stderr, flush=True)
     elif device:
         await device.disconnect()
 
@@ -253,7 +262,7 @@ async def execute(key, action, args):
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
     async with locks.setdefault(key[1:], asyncio.Lock()):
         result = await execute_command(key, action, args)
-        if dashboard is None or "saved_message" in result:
+        if dashboard is None or not isinstance(result, dict) or "saved_message" in result:
             # Meshtastic texts are journaled when they arrive.
             return result
         try:
@@ -276,7 +285,11 @@ async def execute_command(key, action, args):
             return await asyncio.to_thread(device.run, name, **params)
         method = getattr(device.commands, name)
         inspect.signature(method).bind(**params)
-        return clean(await method(**params))
+        result = clean(await method(**params))
+        if not isinstance(result, dict):
+            # Some readings, such as get_path_hash_mode, return a bare value instead of an event.
+            result = {"event": name.removeprefix("get_"), "data": {name.removeprefix("get_"): result}}
+        return result
     if action == "overview":
         return {name: await run(name, {}) for name in OVERVIEW if name in supported}
     if key[0] == "meshcore":
@@ -303,8 +316,10 @@ async def execute_command(key, action, args):
 
 async def discover():
     from serial.tools import list_ports
+    # Radios connect over USB. Skip other serial ports, such as a Mac's debug console and the ports
+    # of paired Bluetooth headphones and speakers.
     results = [{"transport": "usb", "address": p.device, "label": p.description}
-               for p in list_ports.comports()]
+               for p in list_ports.comports() if p.vid is not None]
     services = {"6e400001-b5a3-f393-e0a9-e50e24dcca9e": "meshcore",
                 "6ba1b218-15a8-461f-9fa8-5dcae273eafd": "meshtastic"}
     try:

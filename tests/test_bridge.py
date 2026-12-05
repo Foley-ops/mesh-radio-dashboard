@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import support  # noqa: F401
@@ -184,12 +185,14 @@ class SameUserTest(unittest.TestCase):
 
 class DiscoverTest(unittest.TestCase):
     def test_serial_ports_survive_a_bluetooth_failure(self):
-        port = mock.Mock(device="/dev/ttyACM0", description="Heltec")
+        port = mock.Mock(device="/dev/ttyACM0", description="Heltec", vid=0x239A)
+        console = mock.Mock(device="/dev/cu.debug-console", description="n/a", vid=None)
+        headphones = mock.Mock(device="/dev/cu.BoseQC35", description="n/a", vid=None)
 
         async def unavailable(**kwargs):
             raise OSError("Bluetooth is off")
 
-        with mock.patch("serial.tools.list_ports.comports", return_value=[port]), \
+        with mock.patch("serial.tools.list_ports.comports", return_value=[console, port, headphones]), \
                 mock.patch.object(bridge.BleakScanner, "discover", unavailable):
             found = asyncio.run(bridge.discover())
         self.assertEqual(found["devices"], [{"transport": "usb", "address": "/dev/ttyACM0", "label": "Heltec"}])
@@ -207,6 +210,34 @@ class DiscoverTest(unittest.TestCase):
 
 
 class ExecuteTest(unittest.TestCase):
+    def test_stuck_disconnect_releases_the_radio(self):
+        key = ("meshtastic", "ble", "A59352A5-5136-A15A-2293-D8FD6529DB2F")
+        stuck = bridge.MeshtasticRadio.__new__(bridge.MeshtasticRadio)
+        release = threading.Event()
+        stuck.close = lambda: release.wait(5)
+        bridge.radios[key] = stuck
+        try:
+            with mock.patch.object(bridge, "CLOSE_TIMEOUT", 0.2):
+                asyncio.run(asyncio.wait_for(bridge.close(key), 2))
+        finally:
+            release.set()
+        self.assertNotIn(key, bridge.radios)
+        stuck_threads = [t for t in threading.enumerate() if t.name == "MeshtasticClose"]
+        self.assertTrue(all(t.daemon for t in stuck_threads), "A stuck close must not block exit")
+
+    def test_bare_value_readings_come_back_as_events(self):
+        class Commands:
+            async def get_path_hash_mode(self):
+                return 2
+
+        async def connected(key):
+            return SimpleNamespace(commands=Commands())
+
+        with mock.patch.object(bridge, "connect", connected):
+            result = asyncio.run(bridge.execute(("meshcore", "ble", "AA:BB:CC:DD:EE:FF"), "get_path_hash_mode", {}))
+        self.assertEqual(result["event"], "path_hash_mode")
+        self.assertEqual(result["data"], {"path_hash_mode": 2})
+
     def setUp(self):
         bridge.locks.clear()
         self.folder = tempfile.TemporaryDirectory()

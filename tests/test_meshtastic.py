@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from base64 import urlsafe_b64encode
+import asyncio
+import threading
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import support  # noqa: F401
 import meshtastic_radio
@@ -113,6 +116,84 @@ class ReceiveTest(unittest.TestCase):
         device.interface.localNode = None
         device.interface.getMyNodeInfo = lambda: {}
         self.assertEqual(device.run("get_msg")["event"], "no_more_messages")
+
+
+class BluetoothCloseTest(unittest.TestCase):
+    """bleak calls BLEInterface's disconnect callback, close(), on the client's own event loop thread."""
+
+    def setUp(self):
+        patcher = mock.patch("meshtastic.mesh_interface.MeshInterface.close")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def connected(self, interface_class):
+        from meshtastic.ble_interface import BLEClient
+        interface = interface_class.__new__(interface_class)
+        client = BLEClient()  # Starts the library's real event loop thread, without a radio.
+
+        class Link:
+            async def disconnect(self):
+                # Like bleak: the dropped link is reported on the client's loop, which calls close().
+                interface.close()
+
+        client.bleak_client = Link()
+        interface.client, interface._want_receive, interface._receiveThread = client, False, None
+        interface.isConnected = threading.Event()
+        return interface, client
+
+    def finishes(self, action, seconds=5):
+        thread = threading.Thread(target=action, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        return not thread.is_alive()
+
+    def test_disconnect_does_not_deadlock(self):
+        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        self.assertTrue(self.finishes(interface.close), "close() deadlocked on the Bluetooth thread")
+        self.assertIsNone(interface.client)
+        self.assertFalse(client._eventThread.is_alive())
+
+    def test_link_dropped_by_the_radio_is_closed_on_another_thread(self):
+        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+
+        async def radio_dropped():
+            interface.close()
+
+        client.async_run(radio_dropped()).result(5)
+        self.assertTrue(self.finishes(client._eventThread.join))
+        self.assertIsNone(interface.client)
+
+    def test_failed_close_can_be_retried(self):
+        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        with mock.patch("meshtastic.ble_interface.BLEInterface.close", side_effect=OSError("link busy")):
+            with self.assertRaises(OSError):
+                interface.close()
+        self.assertTrue(self.finishes(interface.close))
+        self.assertIsNone(interface.client)
+
+    def test_half_built_interface_is_closed(self):
+        closed = []
+
+        class Interface:
+            def __init__(self, **options):
+                self.link = "open"
+                raise TimeoutError("Timed out waiting for the radio's settings")
+
+            def close(self):
+                closed.append(self.link)
+
+        with self.assertRaises(TimeoutError):
+            meshtastic_radio.open_interface(Interface, address="x")
+        self.assertEqual(closed, ["open"])
+
+    def test_radio_not_advertising_gets_a_plain_message(self):
+        error = Exception("No Meshtastic BLE peripheral found. Try --ble-scan to find it.")
+        error.kind = "device_not_found"
+        with mock.patch.object(meshtastic_radio, "open_interface", side_effect=error), \
+                self.assertRaises(RuntimeError) as caught:
+            MeshtasticRadio("ble", "A59352A5-5136-A15A-2293-D8FD6529DB2F")
+        self.assertIn("isn't advertising", str(caught.exception))
+        self.assertNotIn("--ble-scan", str(caught.exception))
 
 
 if __name__ == "__main__":
