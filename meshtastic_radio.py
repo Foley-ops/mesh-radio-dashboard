@@ -2,6 +2,7 @@
 """Map Meshtastic's client API to the dashboard's common operations."""
 from base64 import b64decode
 from binascii import Error as Base64Error
+from math import isfinite
 from queue import Queue, Empty
 import re
 from threading import Event
@@ -63,6 +64,27 @@ class MeshtasticRadio:
     def close(self):
         pub.unsubscribe(self.receive, "meshtastic.receive.text")
         self.interface.close()
+
+    def scan_nodes(self):
+        """Read the radio's known nodes without sending a mesh broadcast."""
+        interface = self.interface
+        own_number = getattr(interface.myInfo, "my_node_num", None)
+        nodes = []
+        for number, entry in (interface.nodesByNum or {}).copy().items():
+            if number in (0, own_number):
+                continue
+            user = entry.get("user", {})
+            mqtt = entry.get("viaMqtt") is True
+            hops, snr = entry.get("hopsAway"), entry.get("snr")
+            nodes.append({
+                "id": user.get("id") or f"!{number:08x}",
+                "name": user.get("longName") or user.get("shortName"),
+                "role": user.get("role"),
+                "hops": hops if not mqtt and type(hops) is int and 0 <= hops <= 7 else None,
+                "snr": snr if not mqtt and type(snr) in (int, float) and isfinite(snr) else None,
+                "via_mqtt": mqtt, "last_heard": entry.get("lastHeard"),
+            })
+        return event("nearby_nodes", nodes=nodes)
 
     def receive(self, packet, interface):
         if interface is not self.interface:

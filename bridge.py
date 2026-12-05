@@ -6,14 +6,17 @@ import json
 import os
 import re
 from pathlib import Path
+from secrets import randbits
 import sys
 import threading
+from time import time
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 from bleak import BleakClient, BleakScanner
 from meshcore import MeshCore
+from meshcore.events import EventType
 from meshtastic_radio import MeshtasticRadio, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_store import DashboardStore
 from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, UpdateManager
@@ -34,6 +37,9 @@ OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", 
 loop = asyncio.new_event_loop()
 radios = {}
 locks = {}
+node_scans = set()
+DISCOVERY_SECONDS = 12
+DISCOVERY_TYPES = {1: "Companion", 2: "Repeater", 3: "Room server", 4: "Sensor"}
 dashboard = None
 updates = None
 
@@ -142,7 +148,72 @@ async def remove_meshcore_channel(commands, channel_idx: int, channel_name: str)
     return {"event": "command_ok", "data": {"channel_idx": channel_idx, "channel_name": ""}}
 
 
+async def scan_nodes(key):
+    endpoint = key[1:]
+    lock = locks.setdefault(endpoint, asyncio.Lock())
+    if key[0] == "meshtastic":
+        async with lock:
+            radio = await connect(key)
+            return await asyncio.to_thread(radio.scan_nodes)
+    if endpoint in node_scans:
+        raise RuntimeError("This radio is already listening for discovery replies.")
+    node_scans.add(endpoint)
+    subscription = None
+    try:
+        tag = randbits(32) or 1
+        replies = {}
+
+        def collect(event):
+            data = event.payload
+            node_id = data.get("pubkey", "")
+            if not re.fullmatch(r"(?:[0-9a-f]{16}|[0-9a-f]{64})", node_id) or data.get("path_len") != 0:
+                return
+            replies[node_id] = {
+                "id": node_id, "role": DISCOVERY_TYPES.get(data.get("node_type")),
+                "hops": 0, "snr": data.get("SNR"), "rssi": data.get("RSSI"),
+                "remote_snr": data.get("SNR_in"), "last_heard": int(time()),
+            }
+
+        async with lock:
+            radio = await connect(key)
+            subscription = radio.subscribe(
+                EventType.DISCOVER_RESPONSE, collect,
+                attribute_filters={"tag": tag.to_bytes(4, "little").hex()},
+            )
+            type_mask = sum(1 << node_type for node_type in DISCOVERY_TYPES)
+            result = await radio.commands.send_node_discover_req(type_mask, prefix_only=False, tag=tag)
+            if result is None or result.type != EventType.OK:
+                raise RuntimeError("The radio did not accept the discovery request. Check companion firmware support.")
+
+        # Replies are unsolicited notifications. Keep the radio available for inbox and other commands.
+        await asyncio.sleep(DISCOVERY_SECONDS)
+        if not radio.is_connected:
+            raise RuntimeError("The radio disconnected before the scan finished.")
+        names = {}
+        if dashboard is not None:
+            state = await asyncio.to_thread(dashboard.snapshot)
+            inbox = state["inboxes"].get(":".join(key), {})
+            names.update(inbox.get("contacts", {}))
+        for contacts in (radio.contacts, radio.pending_contacts):
+            names.update({node_id: contact["adv_name"] for node_id, contact in contacts.items()
+                          if contact.get("adv_name")})
+        for node_id, node in replies.items():
+            if node_id in names:
+                node["name"] = names[node_id]
+            elif len(node_id) == 16:
+                matches = [name for public_key, name in names.items() if public_key.startswith(node_id)]
+                if len(matches) == 1:
+                    node["name"] = matches[0]
+        return {"event": "nearby_nodes", "data": {"nodes": list(replies.values())}}
+    finally:
+        node_scans.discard(endpoint)
+        if subscription is not None:
+            radio.unsubscribe(subscription)
+
+
 async def execute(key, action, args):
+    if action == "scan_nodes":
+        return await scan_nodes(key)
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
     async with locks.setdefault(key[1:], asyncio.Lock()):
         result = await execute_command(key, action, args)
@@ -412,9 +483,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(update_dashboard(request))
             action = request["action"]
             args = request.get("args", {})
-            if (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ and request.get("confirm") is not True:
+            key = profile(active_profile(request.get("radio")))
+            transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
+            if (transmits or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
                 raise ValueError("Confirm this action before sending it to the radio.")
-            work = asyncio.run_coroutine_threadsafe(execute(profile(active_profile(request.get("radio"))), action, args), loop)
+            work = asyncio.run_coroutine_threadsafe(execute(key, action, args), loop)
             self.reply(work.result(timeout=65))
         except TimeoutError:
             if work is not None:
