@@ -1,9 +1,9 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Radio Dashboard</title>
+<title>Mesh Radio Tool v@@APP_VERSION@@</title>
 <style>
-:root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px "Segoe UI",sans-serif}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}h1{font-size:clamp(2.2rem,6vw,4rem);letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.25rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5;cursor:wait}.tabs{margin:24px 0}.tabs button[aria-pressed=true]{background:#233b43;border-color:var(--accent)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:19px;background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:#ffb19f}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}footer{padding-top:18px}
+:root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px "Segoe UI",sans-serif}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}.radio-name{font-size:clamp(2.2rem,6vw,4rem);font-weight:700;letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.25rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5;cursor:wait}.tabs{margin:24px 0}.tabs button[aria-pressed=true]{background:#233b43;border-color:var(--accent)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:19px;background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:#ffb19f}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}footer{padding-top:18px}
 #messenger{display:none;grid-template-columns:minmax(190px,280px) minmax(0,1fr);gap:14px}.threads{display:grid;align-content:start;gap:8px;max-height:520px;overflow:auto}.threads button{text-align:left;overflow-wrap:anywhere}.threads button[aria-pressed=true]{border-color:var(--accent);background:#233b43}.thread-group{color:var(--muted);margin:.6rem 0 0}.chat{min-width:0;display:grid;grid-template-rows:auto minmax(210px,1fr) auto;min-height:420px}.bubbles{display:flex;flex-direction:column;align-items:flex-start;gap:12px;overflow:auto;max-height:55vh;padding:8px 2px 16px}.bubble{background:#243543;padding:10px 13px;border-radius:12px 12px 12px 3px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.out{align-self:flex-end;background:#244638;border-radius:12px 12px 3px 12px}.bubble small{display:block;margin-top:5px}.compose{display:flex;gap:8px;align-items:end}.compose label{flex:1;margin:0}.compose textarea{font:inherit;color:inherit;background:#101b24;border:1px solid var(--line);border-radius:8px;padding:9px;resize:vertical;min-width:0}.chat-tools{margin-bottom:12px}.chat-tools label{display:flex;align-items:center;gap:4px}@media(max-width:650px){#messenger{grid-template-columns:1fr}.threads{max-height:190px}}
 dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#263744;color:#edf6fc;font-variant-numeric:tabular-nums}dd .good{background:#20563e;color:#e0fff0}dd .warning{background:#624a12;color:#fff0b8}dd .bad{background:#682b2a;color:#ffe0da}.snapshot{grid-column:1/-1;color:var(--muted);margin:0}
 .channel-thread{display:grid;gap:4px;min-width:0}
@@ -14,7 +14,10 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 .channel-choice{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.slot-label{font-size:.875rem;color:var(--muted);white-space:nowrap}.empty-slots{margin-top:12px}.slot-list{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0;padding:0;list-style:none}.slot-list button,.slot-list .reserved-slot{padding:4px 8px;border:1px solid var(--line);border-radius:5px;font-size:.875rem}.slot-list .reserved-slot{display:inline-block;color:var(--muted)}.empty-slots p{margin:6px 0 0}
 .public-channel-list{display:grid;gap:8px;max-height:260px;overflow:auto;list-style:none;padding:0;margin:8px 0}.public-channel-result{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.public-channel-result strong,.public-channel-result small{display:block;overflow-wrap:anywhere}.public-channel-result button{padding:5px 8px;flex-shrink:0}.public-channel-status{margin:6px 0}.public-channel-sources a{color:var(--accent)}
 .radio-tools[hidden],.radio-tools button[hidden]{display:none}.radio-tools label{display:flex;align-items:center;gap:6px}.switch-radio{display:flex;align-items:center;gap:8px}.switch-radio small.online{color:var(--accent)}
-#operator[hidden]{display:none}#operator{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:start}main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-direction:column;gap:10px;min-width:0}.operator-panel h2{margin:0}.operator-toolbar{justify-content:space-between;align-items:flex-start}.operator-status{color:var(--muted);font-size:.875rem}.operator-panel label{margin:0}.operator-panel select{width:100%;min-width:0}.operator-panel .bubbles{height:clamp(220px,45vh,530px);max-height:none;background:#101b24;padding:12px;border:1px solid var(--line);border-radius:8px}.operator-panel .compose textarea{width:100%}.operator-panel .compose button{flex-shrink:0}.operator-actions{gap:6px}.operator-actions button{padding:5px 9px;font-size:.875rem}.operator-feedback{min-height:1.3em;margin:0;font-size:.875rem}.operator-older{align-self:start;padding:4px 9px;font-size:.875rem}.operator-older[hidden],.operator-actions button[hidden]{display:none}
+#operator[hidden]{display:none}
+#operator{display:grid;gap:16px}
+#operatorPanels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:start;min-width:0}
+main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-direction:column;gap:10px;min-width:0}.operator-panel h2{margin:0}.operator-toolbar{justify-content:space-between;align-items:flex-start}.operator-status{color:var(--muted);font-size:.875rem}.operator-panel label{margin:0}.operator-panel select{width:100%;min-width:0}.operator-panel .bubbles{height:clamp(220px,45vh,530px);max-height:none;background:#101b24;padding:12px;border:1px solid var(--line);border-radius:8px}.operator-panel .compose textarea{width:100%}.operator-panel .compose button{flex-shrink:0}.operator-actions{gap:6px}.operator-actions button{padding:5px 9px;font-size:.875rem}.operator-feedback{min-height:1.3em;margin:0;font-size:.875rem}.operator-older{align-self:start;padding:4px 9px;font-size:.875rem}.operator-older[hidden],.operator-actions button[hidden]{display:none}
 #operatorMode[aria-pressed="true"]{background:#233b43;border-color:var(--accent)}
 .radio-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin-top:12px}
 .radio-field{min-width:0;max-width:100%}.radio-field label{display:block;margin:0 0 6px}
@@ -32,6 +35,29 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 #updateDialog .row{justify-content:flex-end;margin-top:18px}
 #updateDialog [hidden]{display:none}
 .message-reply{display:block;margin-top:6px;padding:4px 8px;font-size:.8rem;line-height:1.25}
+.message-search{grid-column:1/-1;min-width:0;margin:0;padding:12px 16px}
+.message-search summary{color:#edf6fc;font-weight:600}
+.message-search-fields{align-items:end;margin-top:12px}
+.message-search-fields label{margin:0;min-width:0}
+.message-search-fields label:first-child{flex:1 1 15rem}
+.message-search-fields input,.message-search-fields select{width:100%;min-width:0}
+.message-search-status{margin:10px 0 5px}
+.message-search-results{display:grid;gap:6px;max-height:18rem;overflow:auto;margin:0 0 6px;padding:0;list-style:none}
+.message-search-results button{width:100%;display:grid;gap:4px;text-align:left;overflow-wrap:anywhere}
+.message-search-results button span{white-space:pre-wrap}
+.message-search-more,.operator-latest{padding:4px 9px;font-size:.875rem}
+.operator-history-tools[hidden]{display:none}
+.bubble.search-target{outline:2px solid var(--accent);outline-offset:2px;scroll-margin:12px}
+.compose{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px 8px}
+.compose label{min-width:0}
+.compose textarea{width:100%}
+.compose-count{grid-column:1/-1;min-height:1.2em;font-variant-numeric:tabular-nums}
+.emoji-trigger,.emoji-option{padding:8px;font:1.15rem "Segoe UI Emoji",sans-serif;flex-shrink:0}
+.emoji-trigger{min-width:42px;min-height:42px}
+.emoji-trigger[aria-expanded=true]{border-color:var(--accent);background:#233b43}
+.emoji-options{position:absolute;z-index:3;inset-inline-end:0;bottom:calc(100% + 8px);width:min(16rem,100%);display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:4px;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 18px #0008}
+.emoji-options[hidden]{display:none}
+.emoji-option{min-height:34px;padding:2px}
 .response-card{min-width:0}
 .response-command{font-weight:600;margin:.6rem 0 .3rem}
 .response-status{margin:.3rem 0 .8rem}
@@ -50,11 +76,18 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 .response-raw{margin-top:14px}
 .response-raw[hidden]{display:none}
 .response-raw pre{margin-top:8px}
+.app-identity{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;color:var(--muted);font-size:1rem;font-weight:500}
+.radio-name[hidden]+.app-identity{color:inherit;font-size:clamp(1.7rem,4vw,3rem);font-weight:700}
+.app-version{padding:2px 7px;border:1px solid var(--line);border-radius:5px;color:var(--muted);font-size:.82rem;font-weight:500;font-variant-numeric:tabular-nums}
 </style>
 <main>
-<header><div><div class="muted" id="protocol"></div><h1 id="node">Radio Dashboard</h1><div class="muted">Mesh radio dashboard</div></div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button><button id="updateCheck" type="button">Check for Updates</button></div></header>
+<header><div>
+  <div class="muted" id="protocol"></div>
+  <p class="radio-name" id="node" hidden></p>
+  <h1 class="app-identity">Mesh Radio Tool <span class="app-version">v@@APP_VERSION@@</span></h1>
+</div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button><button id="updateCheck" type="button">Check for Updates</button></div></header>
 <dialog id="updateDialog" aria-labelledby="updateTitle">
-  <h2 id="updateTitle">Dashboard updates</h2>
+  <h2 id="updateTitle">Mesh Radio Tool updates</h2>
   <p id="updateVersion" class="muted"></p>
   <p id="updateStatus" role="status"></p>
   <p id="updateReleaseLine" hidden><a id="updateRelease" target="_blank" rel="noopener noreferrer">View release on GitHub</a></p>
@@ -100,6 +133,7 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
   <details id="responseRaw" class="response-raw" hidden><summary>Raw JSON</summary><pre id="response"></pre></details>
 </div></section>
 <section id="messenger" aria-label="Messages">
+  <details id="messageSearch" class="card message-search"><summary>Search messages</summary></details>
   <aside class="card">
     <h2>Conversations</h2>
     <div class="row chat-tools"><button id="syncChannels">Import channels and contacts</button><button id="syncInbox">Import inbox</button><label><input id="listen" type="checkbox"> Receive while open</label></div>
@@ -141,7 +175,24 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
     <form class="compose" id="compose"><label>Message<textarea id="draft" rows="2" required></textarea></label><button class="primary" id="send" disabled>Send</button></form>
   </div>
 </section>
-<section id="operator" aria-label="Operator Mode" hidden></section>
+<section id="operator" aria-label="Operator Mode" hidden>
+  <details id="operatorMessageSearch" class="card message-search"><summary>Search messages across radios</summary></details>
+  <div id="operatorPanels"></div>
+</section>
+<template id="messageSearchContents">
+  <div class="row message-search-fields" role="search">
+    <label>Search text<input type="search" placeholder="Message, sender, or conversation"></label>
+    <label>Show<select>
+      <option value="mine">To me</option>
+      <option value="mention">Mentions of me</option>
+      <option value="direct">Direct messages to me</option>
+      <option value="all">All messages</option>
+    </select></label>
+  </div>
+  <p class="message-search-status muted" role="status"></p>
+  <ul class="message-search-results" aria-label="Matching messages"></ul>
+  <button class="message-search-more" type="button" hidden>Show more matches</button>
+</template>
 <footer><details><summary>Local API for scripts and AI tools</summary><p>Read the command list at <code>GET /api/catalog</code>. Run a command with <code>POST /api/action</code> and a JSON body such as <code>{"action":"get_bat","args":{}}</code>. Commands that send, change, or consume data require <code>"confirm":true</code>.</p></details></footer>
 </main>
 <script id="publicChannelData" type="application/json">
@@ -160,7 +211,12 @@ try{profiles=JSON.parse(localStorage.getItem('radio.dashboard.profiles'))||profi
 let activeRadio=localStorage.getItem('radio.dashboard.selected');
 if(!profiles.some(p=>p.id===activeRadio))activeRadio=profiles[0]?.id||'';
 const meshcoreMode=()=>activeRadio.startsWith('meshcore:');
-const radioLabel=()=>profiles.find(p=>p.id===activeRadio)?.label||'Radio';
+function radioName(id=activeRadio){
+  return readInbox(id).ownNames?.[0]||profiles.find(profile=>profile.id===id)?.label||'Radio';
+}
+function radioOptionText(id){
+  return radioName(id)+' · '+(id.startsWith('meshcore:')?'MeshCore':'Meshtastic');
+}
 const pausedRadios=new Set();
 const overviewByRadio=new Map(),overviewReads=new Map(),radioConnections=new Map();
 const keepRadiosPreference='radio.dashboard.keepOthersRefreshed';
@@ -371,7 +427,7 @@ function responseContacts(contacts){
 }
 function openRadioResponse(id,action){
   const command=commands.find(item=>item.id===action)?.label||pretty(action);
-  const entry={command,radio:profiles.find(profile=>profile.id===id)?.label||'Radio',pending:true};
+  const entry={command,radio:radioName(id),pending:true};
   radioResponses.set(id,entry);
   renderRadioResponse();
   return entry;
@@ -493,8 +549,6 @@ function showCards(data={},checkedAt=new Date()){
     }
     overview.append(box);
   }
-  const profile=data.send_appstart?.data;
-  if(profile?.name||profile?.adv_name) $('node').textContent=profile.name||profile.adv_name;
 }
 function parameterType(parameter){
   return parameter.type.replace(/^<class '([^']+)'>$/, '$1');
@@ -536,6 +590,13 @@ function otherRadio(){
   return profiles.length===2?profiles.find(profile=>profile.id!==activeRadio):undefined;
 }
 function updateRadioTools(){
+  const title=$('node'),activeName=radioName();
+  if(title.textContent!==activeName)title.textContent=activeName;
+  for(const option of $('radioPicker').options){
+    if(!profiles.some(profile=>profile.id===option.value))continue;
+    const name=radioOptionText(option.value);
+    if(option.text!==name)option.text=name;
+  }
   $('radioTools').hidden=profiles.length<2;
   $('keepRadiosLabel').textContent=profiles.length===2?'Keep both radios refreshed':'Keep saved radios refreshed';
   $('receiveFromBothLabel').textContent=profiles.length===2?'Receive from both radios':'Receive from all saved radios';
@@ -544,7 +605,7 @@ function updateRadioTools(){
   button.hidden=!other;
   if(!other)return;
   const connected=radioConnections.get(other.id);
-  $('switchRadioName').textContent='Switch to '+other.label;
+  $('switchRadioName').textContent='Switch to '+radioName(other.id);
   const badge=$('switchRadioStatus');
   const connection=pausedRadios.has(other.id)?'Paused':connected===true?'Connected':connected===false?'Disconnected':'';
   const unread=unreadByRadio.get(other.id)??readInbox(other.id).unread??0;
@@ -570,8 +631,10 @@ function readOverview(id){
   const read=api('/api/action',{action:'overview'},id).then(data=>{
     const snapshot={data,checkedAt:new Date()};
     overviewByRadio.set(id,snapshot);
+    rememberRadioNames(id,data.send_appstart?.data);
     radioConnections.set(id,true);
     updateRadioTools();
+    refreshMessageSearch();
     return snapshot;
   }).catch(error=>{
     radioConnections.set(id,false);
@@ -621,20 +684,30 @@ async function perform(action,args={},confirm=false,quiet=false){
     return;
   }
   if(busy||chatBusy||pendingChannelChange)return;
+  const radio=activeRadio;
   busy=true;
   automaticRadioRead=quiet;
   for(const id of ['refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=true;
   updateChannelActionButtons();
   if(!quiet){$('notice').className='muted';$('notice').textContent='Waiting for the radio…';}
-  const response=action==='overview'||action==='disconnect'?null:openRadioResponse(activeRadio,action);
+  const response=action==='overview'||action==='disconnect'?null:openRadioResponse(radio,action);
   try{
-    const snapshot=action==='overview'?await readOverview(activeRadio):null;
-    const data=snapshot?snapshot.data:await api('/api/action',{action,args,confirm});
+    const snapshot=action==='overview'?await readOverview(radio):null;
+    const data=snapshot?snapshot.data:await api('/api/action',{action,args,confirm},radio);
     if(snapshot)showCards(data,snapshot.checkedAt);
     else if(action==='disconnect'){
       overviewByRadio.delete(activeRadio);
       showCards();
     }else{
+      let profile=action==='send_appstart'?data:null;
+      if(action==='set_name'&&data.event==='command_ok'){
+        profile=await api('/api/action',{action:'send_appstart'},radio).catch(()=>null);
+      }
+      if(rememberRadioNames(radio,profile?.data)){
+        updateRadioTools();
+        refreshMessageSearch();
+        response.radio=radioName(radio);
+      }
       response.pending=false;
       response.result=data;
       renderRadioResponse();
@@ -701,7 +774,7 @@ document.addEventListener('visibilitychange',()=>{
 $('form').onsubmit=e=>{
   e.preventDefault();
   const command=commands.find(c=>c.id===$('command').value);
-  if(command.action&&!window.confirm(command.label+' on '+radioLabel()+'?'))return;
+  if(command.action&&!window.confirm(command.label+' on '+radioName()+'?'))return;
   const args={};
   for(const input of $('fields').querySelectorAll('input')){
     if(input.type==='checkbox') args[input.name]=input.checked;
@@ -725,12 +798,22 @@ let active=null, chatBusy=false;
 function loadInbox(){
   inbox=readInbox(activeRadio);
   active=null;
+  chatSearchTarget=null;
   $('draft').value='';
   $('channelSearch').value='';
 }
 function saveInbox(id,data){
   sharedInboxes.set(id,data);
   try{localStorage.setItem(storageKey(id),JSON.stringify(data));}catch{}
+}
+function rememberRadioNames(id,profile){
+  const names=[...new Set([profile?.name,profile?.adv_name,profile?.short_name]
+    .filter(name=>typeof name==='string'&&name.trim()).map(name=>name.trim()))];
+  const history=inboxFor(id);
+  if(!names.length||JSON.stringify(names)===JSON.stringify(history.ownNames))return false;
+  history.ownNames=names;
+  saveInbox(id,history);
+  return true;
 }
 function save(){saveInbox(activeRadio,inbox);}
 function inboxFor(id){return id===activeRadio?inbox:readInbox(id);}
@@ -799,6 +882,123 @@ function titleFor(id,history=inbox){
   if(kind==='archive')return history.messages.find(m=>m.removedChannel?.id===key)?.removedChannel.name||'Removed channel';
   return kind==='channel'?(history.channels[key]||'Channel '+key):(history.contacts[key]||'Contact '+key.slice(0,12));
 }
+function messageParts(message,history,thread){
+  const text=message.text??'';
+  const split=message.channel!==undefined&&!message.out?text.indexOf(': '):-1;
+  const channelSender=split<0?'':text.slice(0,split).trim();
+  return {
+    body:split<0?text:text.slice(split+2),
+    channelSender,
+    sender:message.out?'You':message.channel===undefined?titleFor(thread,history):channelSender||'Channel message'
+  };
+}
+const foldMessageText=text=>text.normalize('NFC').toLowerCase().trim().replace(/\s+/g,' ');
+function mentionMatcher(radios){
+  const names=new Set();
+  for(const {profile,history} of radios){
+    for(const name of [profile.label,...(history.ownNames||[])]){
+      if(typeof name==='string'&&name.trim())names.add(foldMessageText(name));
+    }
+  }
+  const escaped=[...names].map(name=>name.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&'));
+  if(!escaped.length)return ()=>false;
+  const bare=new RegExp('(?<![\\p{L}\\p{M}\\p{N}_@.+-])@(?:'+escaped.join('|')+')'+
+    '(?![\\p{L}\\p{M}\\p{N}_@+-]|\\.[\\p{L}\\p{M}\\p{N}_])','u');
+  return body=>{
+    const text=foldMessageText(body);
+    for(const match of text.matchAll(/(?<![\p{L}\p{M}\p{N}_@.+-])@\[([^\]]+)\]/gu)){
+      if(names.has(match[1].trim()))return true;
+    }
+    return bare.test(text);
+  };
+}
+function searchSavedMessages(radios,query,filter){
+  const mentionsSelf=mentionMatcher(radios);
+  const matches=[];
+  for(const {profile,history} of radios){
+    const label=radioName(profile.id);
+    for(const message of history.messages){
+      if(filter!=='all'&&message.out)continue;
+      const direct=!message.out&&message.channel===undefined&&Boolean(message.peer);
+      if(filter==='direct'&&!direct)continue;
+      const thread=groupFor(message,history);
+      const {body,sender}=messageParts(message,history,thread);
+      const mention=!message.out&&mentionsSelf(body);
+      if((filter==='mention'&&!mention)||(filter==='mine'&&!mention&&!direct))continue;
+      const conversation=message.removedChannel?.name||titleFor(thread,history);
+      if(query&&![body,sender,conversation].some(text=>foldMessageText(text).includes(query)))continue;
+      matches.push({radio:profile.id,label,message,body,sender,conversation,mention,direct});
+    }
+  }
+  return matches.sort((a,b)=>b.message.time-a.message.time);
+}
+function mountMessageSearch(panel,allRadios,openMatch){
+  panel.append($('messageSearchContents').content.cloneNode(true));
+  const input=panel.querySelector('input'),filter=panel.querySelector('select');
+  const status=panel.querySelector('[role="status"]'),list=panel.querySelector('ul'),more=panel.querySelector('button');
+  const pageSize=30;
+  let limit=pageSize,signature='';
+  function refresh(){
+    if(!panel.open)return;
+    const source=allRadios?profiles:profiles.filter(profile=>profile.id===activeRadio);
+    const radios=source.map(profile=>({profile,history:inboxFor(profile.id)}));
+    const matches=searchSavedMessages(radios,foldMessageText(input.value),filter.value);
+    const visible=matches.slice(0,limit);
+    const nextSignature=JSON.stringify([matches.length,visible]);
+    if(nextSignature===signature)return;
+    signature=nextSignature;
+    status.textContent=matches.length?matches.length+(matches.length===1?' matching message':' matching messages'):'No matching saved messages.';
+    const items=visible.map(match=>{
+      const item=document.createElement('li'),button=document.createElement('button');
+      const body=document.createElement('span'),meta=document.createElement('small');
+      body.textContent=match.body;
+      const details=[match.conversation,match.sender,new Date(match.message.time).toLocaleString()];
+      if(allRadios)details.unshift(match.label);
+      if(match.mention)details.push('Mention');
+      if(match.direct)details.push('Direct message');
+      meta.textContent=details.join(' · ');
+      button.type='button';
+      button.append(body,meta);
+      button.onclick=()=>{
+        panel.open=false;
+        openMatch(match.radio,match.message);
+      };
+      item.append(button);
+      return item;
+    });
+    list.replaceChildren(...items);
+    more.hidden=visible.length===matches.length;
+  }
+  function resetPage(){
+    limit=pageSize;
+    list.scrollTop=0;
+    refresh();
+  }
+  panel.addEventListener('toggle',refresh);
+  input.addEventListener('input',resetPage);
+  filter.addEventListener('change',resetPage);
+  more.onclick=()=>{limit+=pageSize;refresh();};
+  return refresh;
+}
+const refreshChatSearch=mountMessageSearch($('messageSearch'),false,openChatSearchMatch);
+const refreshOperatorSearch=mountMessageSearch($('operatorMessageSearch'),true,openOperatorSearchMatch);
+function refreshMessageSearch(){
+  if(selected==='Messages')refreshChatSearch();
+  if(selected==='Operator Mode')refreshOperatorSearch();
+}
+function sameMessage(message,match){
+  return message===match||Boolean(message.id&&message.id===match?.id);
+}
+function markSearchTarget(bubble,message,match){
+  if(!sameMessage(message,match))return;
+  bubble.classList.add('search-target');
+  bubble.tabIndex=-1;
+}
+function focusSearchTarget(log){
+  const target=log.querySelector('.search-target');
+  target?.focus({preventScroll:true});
+  target?.scrollIntoView({block:'nearest'});
+}
 function canSendTo(thread,history,id){
   if(!thread)return false;
   const [kind,key]=thread.split(':');
@@ -806,25 +1006,182 @@ function canSendTo(thread,history,id){
   return kind==='contact'&&(id.startsWith('meshcore:')?/^[0-9a-f]{64}$/i:/^![0-9a-f]{8}$/i).test(key);
 }
 function canSend(){return canSendTo(active,inbox,activeRadio);}
-function insertReplyMention(draft,name){
+const messageEncoder=new TextEncoder();
+const messageCharacters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+const messageBytes=text=>messageEncoder.encode(text).length;
+function messageByteLimit(id,thread){
+  return id.startsWith('meshcore:')&&thread?.startsWith('contact:')?150:165;
+}
+let messageDraftCount=0;
+function watchMessageDraft(draft,getLimit){
+  const counter=document.createElement('small');
+  counter.className='compose-count';
+  counter.id='message-length-'+(++messageDraftCount);
+  draft.setAttribute('aria-describedby',counter.id);
+  draft.form.append(counter);
+
+  let savedText=draft.value;
+  let savedSelection=[0,0];
+  let composing=false;
+  function showCount(note=''){
+    const text=draft.value,limit=getLimit(),bytes=messageBytes(text);
+    const characters=[...messageCharacters.segment(text)].length;
+    const over=bytes-limit;
+    const error=over>0?'Shorten by '+over+' '+(over===1?'byte':'bytes')+'.':'';
+    const status=error||note||(bytes===limit?'Limit reached':'');
+    counter.textContent=`${characters} ${characters===1?'character':'characters'} · ${bytes} / ${limit} UTF-8 bytes`+(status?' · '+status:'');
+    counter.classList.toggle('error',over>0||Boolean(note));
+    draft.setCustomValidity(error);
+  }
+  function sync(note=''){
+    if(!composing)savedText=draft.value;
+    showCount(note);
+  }
+  function rememberSelection(){savedSelection=[draft.selectionStart,draft.selectionEnd];}
+  function selectionWith(text,start,end){return draft.value.slice(0,start)+text+draft.value.slice(end);}
+  function fits(candidate,current){
+    const bytes=messageBytes(candidate);
+    // A draft moved to a shorter-limit conversation can be edited down without losing text.
+    return bytes<=getLimit()||bytes<messageBytes(current);
+  }
+  function replace(text,start=draft.selectionStart,end=draft.selectionEnd){
+    if(!fits(selectionWith(text,start,end),draft.value)){
+      showCount('No room for that text');
+      return false;
+    }
+    draft.setRangeText(text,start,end,'end');
+    sync();
+    return true;
+  }
+  function finishInput(){
+    if(draft.value!==savedText&&!fits(draft.value,savedText)){
+      draft.value=savedText;
+      draft.setSelectionRange(...savedSelection);
+      sync('No room for that text');
+      return;
+    }
+    sync();
+  }
+  draft.addEventListener('beforeinput',event=>{
+    if(composing||event.isComposing)return;
+    rememberSelection();
+    const inserted=event.inputType==='insertLineBreak'?'\n':event.inputType==='insertText'?event.data:null;
+    if(event.cancelable&&inserted&&!fits(selectionWith(inserted,...savedSelection),draft.value)){
+      event.preventDefault();
+      showCount('No room for that text');
+    }
+  });
+  draft.addEventListener('input',event=>{
+    if(composing||event.isComposing)showCount();
+    else finishInput();
+  });
+  draft.addEventListener('compositionstart',()=>{
+    composing=true;
+    rememberSelection();
+  });
+  draft.addEventListener('compositionend',()=>{
+    composing=false;
+    finishInput();
+  });
+  draft.addEventListener('paste',event=>{
+    if(!event.clipboardData)return;
+    const text=event.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n');
+    const {selectionStart:start,selectionEnd:end}=draft;
+    if(fits(selectionWith(text,start,end),draft.value))return;
+    event.preventDefault();
+    let room=getLimit()-messageBytes(selectionWith('',start,end));
+    let prefix='';
+    for(const {segment} of messageCharacters.segment(text)){
+      room-=messageBytes(segment);
+      if(room<0)break;
+      prefix+=segment;
+    }
+    if(prefix){
+      replace(prefix,start,end);
+      showCount('Paste shortened to fit');
+    }else showCount('No room for that text');
+  });
+  sync();
+  return {sync,replace};
+}
+const commonEmoji=[
+  ['😀','Grinning face'],['😊','Smiling face'],['😂','Laughing face'],['😉','Winking face'],
+  ['😎','Sunglasses'],['👍','Thumbs up'],['👋','Wave'],['🤘','Sign of the horns'],
+  ['🤘🏻','Sign of the horns, light skin tone'],['✌️','Victory hand'],['🙌','Raised hands'],['🙏','Folded hands'],
+  ['❤️','Heart'],['✅','Check mark'],['⚠️','Warning'],['📡','Antenna'],['🐶','Dog face'],['🐱','Cat face']
+];
+let emojiPickerCount=0;
+function addEmojiPicker(draft,send, messageDraft){
+  const picker=document.createElement('div');
+  const trigger=document.createElement('button'),options=document.createElement('div');
+  trigger.type='button';
+  trigger.className='emoji-trigger';
+  trigger.textContent='😀';
+  trigger.title='Insert emoji';
+  trigger.setAttribute('aria-label','Insert emoji');
+  options.className='emoji-options';
+  options.id='emoji-options-'+(++emojiPickerCount);
+  options.setAttribute('role','group');
+  options.setAttribute('aria-label','Common emoji');
+  trigger.setAttribute('aria-controls',options.id);
+
+  function setOpen(open){
+    options.hidden=!open;
+    trigger.setAttribute('aria-expanded',String(open));
+  }
+  for(const [emoji,name] of commonEmoji){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='emoji-option';
+    button.textContent=emoji;
+    button.title=name;
+    button.setAttribute('aria-label',name);
+    button.onclick=()=>{
+      messageDraft.replace(emoji);
+      draft.focus();
+      setOpen(false);
+    };
+    options.append(button);
+  }
+  trigger.onclick=()=>{
+    setOpen(options.hidden);
+    if(!options.hidden)options.firstElementChild.focus();
+  };
+  picker.addEventListener('focusout',event=>{
+    if(!picker.contains(event.relatedTarget))setOpen(false);
+  });
+  picker.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||options.hidden)return;
+    event.preventDefault();
+    trigger.focus();
+    setOpen(false);
+  });
+  picker.append(trigger,options);
+  send.before(picker);
+  setOpen(false);
+  return function syncEmojiPicker(){
+    trigger.disabled=draft.disabled;
+    if(trigger.disabled)setOpen(false);
+  };
+}
+const chatMessageDraft=watchMessageDraft($('draft'),()=>messageByteLimit(activeRadio,active));
+const syncChatEmojiPicker=addEmojiPicker($('draft'),$('send'),chatMessageDraft);
+function insertReplyMention(draft,messageDraft,name){
   const mention='@['+name+']';
   const previous=draft.dataset.replyMention;
   let text=draft.value;
   if(previous&&text.startsWith(previous+' '))text=text.slice(previous.length+1);
   if(text===mention)text+=' ';
   else if(!text.startsWith(mention+' '))text=mention+' '+text;
-  draft.value=text;
-  draft.dataset.replyMention=mention;
+  if(messageDraft.replace(text,0,draft.value.length))draft.dataset.replyMention=mention;
   draft.focus();
-  draft.setSelectionRange(draft.value.length,draft.value.length);
 }
 function messageBubble(message,history,onReply,includeConversation=false){
   const bubble=document.createElement('div'),meta=document.createElement('small');
   bubble.className=message.out?'bubble out':'bubble';
   const thread=groupFor(message,history);
-  const text=message.channel!==undefined&&!message.out&&message.text.includes(': ')?message.text.split(/: (.*)/s):null;
-  bubble.textContent=text?text[1]:message.text;
-  const sender=message.out?'You':text?text[0]:message.channel!==undefined?'Channel message':titleFor(thread,history);
+  const {body,sender,channelSender:name}=messageParts(message,history,thread);
+  bubble.textContent=body;
   const details=[sender,new Date(message.time).toLocaleString()];
   if(includeConversation)details.unshift(titleFor(thread,history));
   if(message.out)details.push('Accepted by radio');
@@ -832,7 +1189,6 @@ function messageBubble(message,history,onReply,includeConversation=false){
   else if(message.directRoute===true)details.push('Direct route · hops unavailable');
   meta.textContent=details.join(' · ');
   bubble.append(meta);
-  const name=text?.[0].trim();
   if(name&&!/[\[\]\r\n]/.test(name)&&thread.startsWith('channel:')&&Object.hasOwn(history.channels,message.channel)){
     const reply=document.createElement('button');
     reply.type='button';
@@ -849,8 +1205,18 @@ function removableSlot(){
   const slot=Number(active.split(':')[1]);
   return Number.isInteger(slot)&&slot>0&&Object.hasOwn(inbox.channels,slot)?slot:null;
 }
+let chatSearchTarget=null,renderedChatRadio='',renderedChatThread=null;
+function openChatSearchMatch(id,message){
+  if(id!==activeRadio)return;
+  active=groupFor(message,inbox);
+  chatSearchTarget=message;
+  renderChat();
+  focusSearchTarget($('bubbles'));
+}
 function renderChat(){
   const threads=$('threads'), bubbles=$('bubbles'), remove=$('removeChannel');
+  const scrollTop=bubbles.scrollTop;
+  const atBottom=bubbles.scrollHeight-bubbles.clientHeight-scrollTop<20;
   threads.replaceChildren(); bubbles.replaceChildren();
   renderEmptySlots();
   if($('publicChannels').open)renderPublicChannels();
@@ -897,7 +1263,7 @@ function renderChat(){
         button.append(name,slot);
       }else button.textContent=titleFor(id);
       button.setAttribute('aria-pressed',String(id===active));
-      button.onclick=()=>{active=id;renderChat();};
+      button.onclick=()=>{active=id;chatSearchTarget=null;renderChat();};
       if(id===active&&!remove.hidden){
         const row=document.createElement('div');
         row.className='channel-thread';
@@ -917,11 +1283,21 @@ function renderChat(){
     hint.textContent=active?'No messages saved for this conversation.':'Import your radio channels and inbox to get started.';
     bubbles.append(hint);
   }
-  const reply=name=>insertReplyMention($('draft'),name);
-  for(const message of messages)bubbles.append(messageBubble(message,inbox,reply));
-  bubbles.scrollTop=bubbles.scrollHeight;
+  const reply=name=>insertReplyMention($('draft'),chatMessageDraft,name);
+  for(const message of messages){
+    const bubble=messageBubble(message,inbox,reply);
+    markSearchTarget(bubble,message,chatSearchTarget);
+    bubbles.append(bubble);
+  }
+  const sameThread=renderedChatRadio===activeRadio&&renderedChatThread===active;
+  bubbles.scrollTop=atBottom||!sameThread?bubbles.scrollHeight:scrollTop;
+  renderedChatRadio=activeRadio;
+  renderedChatThread=active;
   $('send').disabled=chatBusy||!canSend();
   $('draft').disabled=!canSend();
+  syncChatEmojiPicker();
+  chatMessageDraft.sync();
+  refreshMessageSearch();
 }
 async function chatTask(work,quiet=false){
   if(operatorIsWorking(activeRadio)){
@@ -1198,7 +1574,7 @@ $('addChannelForm').onsubmit=event=>{
   const choice=$('newChannelSlot').value;
   const requestedSlot=choice===''?null:Number(choice);
   const destination=requestedSlot===null?'the first empty slot':'slot '+requestedSlot;
-  confirmChannelChange('Add '+name+' to '+destination+' on '+radioLabel()+'?',async()=>{
+  confirmChannelChange('Add '+name+' to '+destination+' on '+radioName()+'?',async()=>{
     const info=await chatRequest('send_device_query');
     const limit=info.data?.max_channels;
     if(!Number.isInteger(limit)||limit<2)throw Error('Could not read the radio channel capacity.');
@@ -1251,7 +1627,7 @@ $('removeChannel').onclick=()=>{
   const slot=removableSlot();
   if(slot===null)return;
   const name=inbox.channels[slot];
-  confirmChannelChange('Remove '+name+' from slot '+slot+' on '+radioLabel()+'? Saved messages will stay in Removed channels.',async()=>{
+  confirmChannelChange('Remove '+name+' from slot '+slot+' on '+radioName()+'? Saved messages will stay in Removed channels.',async()=>{
     const result=await chatRequest('remove_channel',{channel_idx:slot,channel_name:name},true);
     if(result.event!=='command_ok'||result.data?.channel_idx!==slot||result.data.channel_name!==''){
       throw Error('The radio did not confirm the removal.');
@@ -1313,8 +1689,8 @@ async function sendRadioMessage(id,thread,text){
   if(!canSendTo(thread,inboxFor(id),id))throw Error('Choose a saved channel or contact to send to.');
   const [kind,key]=thread.split(':');
   const isChannel=kind==='channel';
-  const limit=id.startsWith('meshcore:')?(isChannel?165:150):200;
-  if(new TextEncoder().encode(text).length>limit)throw Error('Message is limited to '+limit+' UTF-8 bytes.');
+  const limit=messageByteLimit(id,thread);
+  if(messageBytes(text)>limit)throw Error('Message is limited to '+limit+' UTF-8 bytes.');
   const result=await api('/api/action',{
     action:isChannel?'send_chan_msg':'send_msg',args:isChannel?{chan:Number(key),msg:text}:{dst:key,msg:text},confirm:true
   },id);
@@ -1365,9 +1741,21 @@ function operatorShowsMessage(id,message,history){
   return selected==='Operator Mode'&&!document.hidden&&pane
     &&(!pane.conversation.value||pane.conversation.value===groupFor(message,history));
 }
+function updateOperatorName(pane){
+  const name=radioName(pane.profile.id);
+  if(pane.name===name)return;
+  pane.name=name;
+  pane.heading.textContent=name;
+  pane.card.setAttribute('aria-label',name+' radio console');
+  pane.conversation.setAttribute('aria-label','Conversation on '+name);
+  pane.log.setAttribute('aria-label','Message history on '+name);
+  pane.draft.setAttribute('aria-label','Message on '+name);
+  pane.send.setAttribute('aria-label','Send via '+name);
+}
 function updateOperatorStatuses(){
   if(selected!=='Operator Mode')return;
   for(const pane of operatorPanels.values()){
+    updateOperatorName(pane);
     const {id}=pane.profile,connected=radioConnections.get(id),paused=pausedRadios.has(id);
     const checking=receivingRadios.has(id),working=operatorIsWorking(id);
     pane.status.textContent=paused?'Paused':connected===true?'Connected':connected===false?'Disconnected':'Checking connection';
@@ -1385,8 +1773,26 @@ function updateOperatorStatuses(){
     const canTransmit=canSendTo(pane.conversation.value,pane.history,id);
     pane.send.disabled=working||paused||!canTransmit;
     pane.draft.disabled=paused||!canTransmit;
+    pane.syncEmojiPicker();
+    pane.messageDraft.sync();
     pane.draft.placeholder=canTransmit?'Type a message':'Choose a channel or contact';
   }
+}
+function selectOperatorConversation(pane,thread,searchTarget=null){
+  const id=pane.profile.id;
+  pane.conversation.value=thread;
+  pane.savedSelection={thread,channelName:operatorChannelName(thread,inboxFor(id))};
+  saveSharedPreference(operatorSelectionKey(id),JSON.stringify(pane.savedSelection));
+  pane.searchTarget=searchTarget;
+  pane.limit=operatorPageSize;
+  if(!thread)markMessagesRead(id);
+  updateOperatorHistory(id);
+}
+function openOperatorSearchMatch(id,message){
+  const pane=operatorPanels.get(id);
+  if(!pane)return;
+  selectOperatorConversation(pane,groupFor(message,inboxFor(id)),message);
+  focusSearchTarget(pane.log);
 }
 function updateOperatorHistory(id){
   if(selected!=='Operator Mode')return;
@@ -1423,9 +1829,14 @@ function updateOperatorHistory(id){
   const conversation=pane.conversation.value;
   const matches=history.messages.filter(message=>!conversation||groupFor(message,history)===conversation)
     .sort((a,b)=>a.time-b.time);
-  const visible=matches.slice(-pane.limit);
-  pane.older.hidden=matches.length<=pane.limit;
-  const signature=JSON.stringify([conversation,Object.keys(history.channels),visible]);
+  const targetIndex=pane.searchTarget?matches.findIndex(message=>sameMessage(message,pane.searchTarget)):-1;
+  const end=targetIndex<0?matches.length:Math.min(matches.length,targetIndex+1+Math.floor(operatorPageSize/2));
+  const start=Math.max(0,end-pane.limit);
+  const visible=matches.slice(start,end);
+  pane.older.hidden=start===0;
+  pane.latest.hidden=end===matches.length;
+  pane.historyTools.hidden=pane.older.hidden&&pane.latest.hidden;
+  const signature=JSON.stringify([conversation,Object.keys(history.channels),targetIndex-start,visible]);
   if(signature!==pane.signature){
     const log=pane.log,previousHeight=log.scrollHeight,previousTop=log.scrollTop;
     const follow=pane.currentConversation!==conversation||previousHeight-log.clientHeight-previousTop<=20;
@@ -1438,13 +1849,14 @@ function updateOperatorHistory(id){
     }
     const reply=(name,thread)=>{
       if(!canSendTo(thread,inboxFor(id),id))return;
-      if(pane.conversation.value!==thread){
-        pane.conversation.value=thread;
-        pane.conversation.onchange();
-      }
-      insertReplyMention(pane.draft,name);
+      if(pane.conversation.value!==thread)selectOperatorConversation(pane,thread);
+      insertReplyMention(pane.draft,pane.messageDraft,name);
     };
-    for(const message of visible)log.append(messageBubble(message,history,reply,!conversation));
+    for(const message of visible){
+      const bubble=messageBubble(message,history,reply,!conversation);
+      markSearchTarget(bubble,message,pane.searchTarget);
+      log.append(bubble);
+    }
     if(pane.loadingOlder)log.scrollTop=previousTop+log.scrollHeight-previousHeight;
     else if(follow)log.scrollTop=log.scrollHeight;
     else log.scrollTop=previousTop;
@@ -1453,6 +1865,7 @@ function updateOperatorHistory(id){
     pane.currentConversation=conversation;
   }
   updateOperatorStatuses();
+  refreshOperatorSearch();
 }
 async function operatorAction(pane,activity,work){
   const {id}=pane.profile,endpoint=operatorEndpoint(id);
@@ -1495,35 +1908,35 @@ function createOperatorPanel(profile){
   </div>
   <div class="operator-status"></div>
   <label>Conversation<select></select></label>
-  <button type="button" class="operator-older" hidden>Show older messages</button>
+  <div class="row operator-history-tools" hidden>
+    <button type="button" class="operator-older" hidden>Show older messages</button>
+    <button type="button" class="operator-latest" hidden>Back to latest</button>
+  </div>
   <div class="bubbles" role="log" aria-live="polite"></div>
   <form class="compose"><label>Message<textarea rows="2" required></textarea></label><button class="primary" type="submit">Send</button></form>
   <p class="operator-feedback muted" role="status"></p>`;
   const find=selector=>card.querySelector(selector);
   const pane={profile,card,history:inboxFor(profile.id),limit:operatorPageSize,savedSelection:loadOperatorSelection(profile.id),
-    status:find('.status'),activity:find('.operator-status'),feedback:find('.operator-feedback'),
-    conversation:find('select'),log:find('[role="log"]'),older:find('.operator-older'),draft:find('textarea'),send:find('[type="submit"]'),
+    heading:find('h2'),status:find('.status'),activity:find('.operator-status'),feedback:find('.operator-feedback'),
+    conversation:find('select'),log:find('[role="log"]'),older:find('.operator-older'),latest:find('.operator-latest'),
+    historyTools:find('.operator-history-tools'),draft:find('textarea'),send:find('[type="submit"]'),
     connect:find('[data-action="connect"]'),receive:find('[data-action="receive"]'),import:find('[data-action="import"]')};
-  const {id,label}=profile;
-  card.setAttribute('aria-label',label+' radio console');
-  find('h2').textContent=label;
+  const {id}=profile;
   find('.operator-protocol').textContent=id.startsWith('meshcore:')?'MeshCore':'Meshtastic';
-  pane.conversation.setAttribute('aria-label','Conversation on '+label);
-  pane.log.setAttribute('aria-label','Message history on '+label);
-  pane.draft.setAttribute('aria-label','Message on '+label);
-  pane.send.setAttribute('aria-label','Send via '+label);
-  pane.conversation.onchange=()=>{
-    const thread=pane.conversation.value;
-    pane.savedSelection={thread,channelName:operatorChannelName(thread,inboxFor(id))};
-    saveSharedPreference(operatorSelectionKey(id),JSON.stringify(pane.savedSelection));
-    pane.limit=operatorPageSize;
-    if(!thread)markMessagesRead(id);
-    updateOperatorHistory(id);
-  };
+  updateOperatorName(pane);
+  pane.messageDraft=watchMessageDraft(pane.draft,()=>messageByteLimit(id,pane.conversation.value));
+  pane.syncEmojiPicker=addEmojiPicker(pane.draft,pane.send,pane.messageDraft);
+  pane.conversation.onchange=()=>selectOperatorConversation(pane,pane.conversation.value);
   pane.older.onclick=()=>{
     pane.loadingOlder=true;
     pane.limit+=operatorPageSize;
     updateOperatorHistory(id);
+  };
+  pane.latest.onclick=()=>{
+    pane.searchTarget=null;
+    pane.limit=operatorPageSize;
+    updateOperatorHistory(id);
+    pane.log.scrollTop=pane.log.scrollHeight;
   };
   pane.connect.onclick=()=>operatorAction(pane,'Connecting…',async()=>{
     pausedRadios.delete(id);
@@ -1540,18 +1953,18 @@ function createOperatorPanel(profile){
     operatorAction(pane,'Sending…',async()=>{
       const warning=await sendRadioMessage(id,thread,text);
       if(pane.draft.value===draft)pane.draft.value='';
-      return ['Accepted by '+label+'.',warning].filter(Boolean).join(' ');
+      return ['Accepted by '+radioName(id)+'.',warning].filter(Boolean).join(' ');
     });
   };
   return pane;
 }
 function renderOperatorMode(){
-  const section=$('operator');
+  const panels=$('operatorPanels');
   for(const profile of profiles){
     if(!operatorPanels.has(profile.id)){
       const pane=createOperatorPanel(profile);
       operatorPanels.set(profile.id,pane);
-      section.append(pane.card);
+      panels.append(pane.card);
     }
     const pane=operatorPanels.get(profile.id);
     updateOperatorHistory(profile.id);
@@ -1595,7 +2008,7 @@ $('foundRadios').onchange=()=>{
   if(d.protocol)$('radioProtocol').value=d.protocol;
 };
 function populateRadios(){
-  const options=profiles.map(p=>new Option(p.label+' · '+(p.id.startsWith('meshcore:')?'MeshCore':'Meshtastic'),p.id));
+  const options=profiles.map(({id})=>new Option(radioOptionText(id),id));
   $('radioPicker').replaceChildren(...(options.length?options:[new Option('No radios saved','')]));
   $('radioPicker').value=activeRadio;
   $('radioPicker').disabled=!profiles.length;
@@ -1612,7 +2025,7 @@ async function selectRadio(id){
   $('radioPicker').value=id;
   autoOverview=!pausedRadios.has(id);
   saveSharedPreference('radio.dashboard.selected',id);
-  $('node').textContent=radioLabel();
+  $('node').hidden=false;
   $('protocol').textContent=(meshcoreMode()?'MeshCore':'Meshtastic')+(id.includes(':usb:')?' · USB serial':' · Bluetooth');
   $('channelAdd').open=false;
   updateChannelForm();

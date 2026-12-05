@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import sys
 import threading
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
@@ -15,7 +16,7 @@ from bleak import BleakClient, BleakScanner
 from meshcore import MeshCore
 from meshtastic_radio import MeshtasticRadio, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_store import DashboardStore
-from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, UpdateError, UpdateManager
+from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, UpdateManager
 
 PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
 URL = f"http://127.0.0.1:{PORT}"
@@ -349,7 +350,9 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 return self.reply({"error": "Invalid dashboard revision."}, 400)
         if parsed.path == "/":
-            return self.reply(Path(__file__).with_name("index.html").read_bytes(), kind="text/html; charset=utf-8")
+            page = Path(__file__).with_name("index.html").read_bytes()
+            page = page.replace(b"@@APP_VERSION@@", escape(VERSION).encode("ascii"))
+            return self.reply(page, kind="text/html; charset=utf-8")
         if parsed.path == "/api/discover":
             return self.scan()
         if parsed.path == "/api/health":

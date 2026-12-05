@@ -118,10 +118,17 @@ class DashboardStore:
         archive = {"id": uuid4().hex, "name": args["channel_name"]} if action == "remove_channel" and event == "command_ok" else None
         device = result.get("send_device_query", result)
         capacity = (device.get("data") or {}).get("max_channels")
+        names = []
+        if action in {"overview", "send_appstart"}:
+            identity = result.get("send_appstart", result).get("data") or {}
+            names = list(dict.fromkeys(
+                name.strip() for key in ("name", "adv_name", "short_name")
+                if isinstance(name := identity.get(key), str) and name.strip()
+            ))
         slot_update = (action == "get_channel" and event == "channel_info") or (
             action in {"set_channel", "remove_channel"} and event == "command_ok")
         contacts_update = action == "get_contacts" and event == "contacts"
-        if record is None and not slot_update and not contacts_update and capacity is None:
+        if record is None and not slot_update and not contacts_update and capacity is None and not names:
             return result
 
         def save(state):
@@ -133,6 +140,8 @@ class DashboardStore:
                 history["contacts"] = {
                     key: entry.get("adv_name") or key[:12] for key, entry in data.items()
                 }
+            if names:
+                history["ownNames"] = names
             if type(capacity) is int and 0 < capacity <= 256:
                 history["slotCapacity"] = capacity
             if slot_update:

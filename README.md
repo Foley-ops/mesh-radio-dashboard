@@ -1,4 +1,4 @@
-# Mesh Radio Dashboard for Windows
+# Mesh Radio Tool for Windows
 
 Use MeshCore and Meshtastic companion radios over Windows Bluetooth or USB
 serial. The dashboard runs on your PC and opens in Brave, Edge, or Chrome.
@@ -11,7 +11,7 @@ This ZIP is for Windows 10 or 11 on x64 PCs. It includes the runtime and radio
 libraries. You can use it without an internet connection once extracted.
 
 1. Extract the entire ZIP to a folder you can keep, such as
-   `Documents\Mesh Radio Dashboard`.
+   `Documents\Mesh Radio Tool`.
 2. Double-click **Open Dashboard.cmd** in the extracted folder. The local
    dashboard opens at `http://127.0.0.1:8765/` in your default browser.
 3. Click **Add radio**. For Bluetooth, pair the radio in Windows first. For

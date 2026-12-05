@@ -78,10 +78,11 @@ class MeshtasticRadio:
         hops = received_hops(packet)
         if hops is not None:
             data["hops"] = hops
-        if packet.get("to") in (0xffffffff, None) or packet.get("toId") == "^all":
+        destination = packet.get("to")
+        if destination in (0xffffffff, None) or packet.get("toId") == "^all":
             name = (interface.nodes or {}).get(sender, {}).get("user", {}).get("longName", sender)
             self.messages.put(event("channel_message", channel_idx=packet.get("channel", 0), **{**data, "text": f"{name}: {text}"}))
-        else:
+        elif local is None or destination == local:
             self.messages.put(event("contact_message", pubkey_prefix=sender, **data))
 
     def read_channel(self, index):
@@ -177,7 +178,7 @@ class MeshtasticRadio:
         metrics = node.get("deviceMetrics", {})
         if action == "send_appstart":
             lora = local.localConfig.lora
-            return event("self_info", name=user.get("longName"), node_id=user.get("id"),
+            return event("self_info", name=user.get("longName"), short_name=user.get("shortName"), node_id=user.get("id"),
                          region=lora.DESCRIPTOR.fields_by_name["region"].enum_type.values_by_number[lora.region].name,
                          tx_power=lora.tx_power, hop_limit=lora.hop_limit)
         if action == "send_device_query":
