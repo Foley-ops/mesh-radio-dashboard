@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Add-on: use the host's Bluetooth through BlueZ. The host needs bluetoothd running and the radio paired.
+services:
+  dashboard:
+    # BlueZ only accepts requests from users its D-Bus policy allows. Root always is.
+    user: "0:0"
+    volumes:
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    security_opt:
+      - apparmor:unconfined

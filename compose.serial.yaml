@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Add-on: pass one USB serial radio into the container.
+# Set MESH_SERIAL_DEVICE in .env. Inside the container the radio is always /dev/ttyACM0,
+# so save it in the dashboard with that address.
+services:
+  dashboard:
+    devices:
+      - source: "${MESH_SERIAL_DEVICE:?Set MESH_SERIAL_DEVICE in .env, for example /dev/ttyACM0}"
+        target: /dev/ttyACM0
+        permissions: rwm
+    group_add:
+      # The number of the group that owns the device on the host: stat -L -c %g "$MESH_SERIAL_DEVICE"
+      # Group names would be looked up inside the container, where they can mean other groups.
+      - "${MESH_SERIAL_GROUP:-20}"

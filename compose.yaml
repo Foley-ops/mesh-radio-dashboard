@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Mesh Radio Dashboard in Docker on a Linux host. In the dashboard's source folder, run:
+#   docker compose up -d --build
+#   docker compose logs dashboard    # shows the sign-in address
+# Radios need an add-on file: compose.serial.yaml (USB) and/or compose.bluetooth.yaml.
+# Copy .env.example to .env to choose them and change the port.
+name: mesh-radio-dashboard
+services:
+  dashboard:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${MESH_DASHBOARD_BIND:-127.0.0.1}:${MESH_DASHBOARD_PUBLISH_PORT:-8765}:8765"
+    environment:
+      # Browsers must reach the dashboard by one of these names. Add LAN names with MESH_DASHBOARD_EXTRA_HOSTS.
+      MESH_DASHBOARD_ALLOWED_HOSTS: "localhost:${MESH_DASHBOARD_PUBLISH_PORT:-8765},127.0.0.1:${MESH_DASHBOARD_PUBLISH_PORT:-8765},${MESH_DASHBOARD_EXTRA_HOSTS:-}"
+      MESH_DASHBOARD_TOKEN: "${MESH_DASHBOARD_TOKEN:-}"
+    volumes:
+      - dashboard-data:/data
+
+volumes:
+  dashboard-data:
