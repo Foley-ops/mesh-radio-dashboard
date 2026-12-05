@@ -1,20 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Start the saved dashboard version and switch only after a verified startup."""
 
+import argparse
+import hashlib
+import hmac
 import json
-import msvcrt
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
-from urllib.request import urlopen
+from urllib.parse import quote
+from urllib.request import ProxyHandler, Request, build_opener
+import webbrowser
 
+from dashboard_platform import api_token, make_private_dir, runtime_python
 from dashboard_updates import (
     APP_DIR, DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, package_path,
     version_number, write_atomic,
 )
+
+# Loopback checks must never go through a system or environment HTTP proxy.
+LOCAL = build_opener(ProxyHandler({}))
 
 
 def version_in(package):
@@ -39,17 +50,40 @@ def launch(package, request, activation=None):
     env.pop("MESH_DASHBOARD_UPDATE_ACTIVATION", None)
     if activation is not None:
         env["MESH_DASHBOARD_UPDATE_ACTIVATION"] = str(activation)
-    return subprocess.Popen([package / "runtime" / "python.exe", package / "bridge.py"],
-                            cwd=package, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+    if os.name == "nt":
+        return subprocess.Popen([runtime_python(package), package / "bridge.py"],
+                                cwd=package, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+    return subprocess.Popen([runtime_python(package), "-E", "-s", package / "bridge.py"], cwd=package, env=env)
+
+
+def local_get(port, path):
+    with LOCAL.open(Request(f"http://127.0.0.1:{port}{path}"), timeout=1) as response:
+        return response.read(64 * 1024), response.headers
+
+
+def dashboard_running(port):
+    try:
+        return local_get(port, "/api/health")[0] == b"Mesh Radio Dashboard"
+    except OSError:
+        return False
+
+
+def dashboard_verified(port):
+    """Check that the program on the port holds this computer's access key before sending the key to it."""
+    challenge = secrets.token_hex(16)
+    try:
+        body, headers = local_get(port, f"/api/health?challenge={challenge}")
+    except OSError:
+        return False
+    expected = hmac.new(api_token(DATA_DIR).encode(), challenge.encode(), hashlib.sha256).hexdigest()
+    return body == b"Mesh Radio Dashboard" and hmac.compare_digest(headers.get("X-Mesh-Proof", ""), expected)
 
 
 def wait_until_healthy(process, port, target):
     deadline = time.monotonic() + 20
     while process.poll() is None and time.monotonic() < deadline:
         try:
-            url = f"http://127.0.0.1:{port}/api/updates/status"
-            with urlopen(url, timeout=1) as response:
-                status = json.load(response)
+            status = json.loads(local_get(port, "/api/updates/status")[0])
             if (process.poll() is None and status.get("pid") == process.pid
                     and status.get("current") == target and status.get("awaiting_activation")):
                 return True
@@ -124,26 +158,100 @@ def switch(package, request, marker, port):
     return next_package, candidate
 
 
-def main():
-    port = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    lock_path = DATA_DIR / f"launcher-{port}.lock"
-    with lock_path.open("a+b") as lock:
-        if lock.tell() == 0:
-            lock.write(b"\0")
-            lock.flush()
-        lock.seek(0)
+def dashboard_url(port, signed=True):
+    url = f"http://127.0.0.1:{port}/"
+    return f"{url}#token={quote(api_token(DATA_DIR), safe='')}" if signed else url
+
+
+def open_browser(port):
+    # Linux shows every account the browser's command line, so the key stays out of it there.
+    # The page signs in by itself when the browser runs under this account.
+    signed = not sys.platform.startswith("linux") and dashboard_verified(port)
+    if not webbrowser.open(dashboard_url(port, signed)):
+        print(f"Open this address in your browser: {dashboard_url(port)}", flush=True)
+
+
+def open_when_ready(port, process):
+    deadline = time.monotonic() + 30
+    while process.poll() is None and time.monotonic() < deadline:
+        if dashboard_running(port):
+            print(f"Mesh Radio Dashboard is running at http://127.0.0.1:{port}/", flush=True)
+            print("Keep this window open while you use the dashboard. Press Ctrl+C to stop it.", flush=True)
+            open_browser(port)
+            return
+        time.sleep(0.3)
+    print(f"The dashboard could not start on port {port}. Close any other service using it, then try again.",
+          file=sys.stderr, flush=True)
+
+
+class LauncherLock:
+    """Hold an exclusive per-port lock so only one launcher manages the handover."""
+
+    def __init__(self, path):
+        self.file = path.open("a+b")
+
+    def acquire(self):
+        if self.file.tell() == 0:
+            self.file.write(b"\0")
+            self.file.flush()
+        self.file.seek(0)
         try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
+            return False
+        return True
+
+    def close(self):
+        self.file.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--open-browser", action="store_true", help="Open the dashboard once it is running.")
+    parser.add_argument("--print-url", action="store_true", help="Print the signed-in dashboard address and exit.")
+    options = parser.parse_args()
+    port = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
+    make_private_dir(DATA_DIR)
+    if options.print_url:
+        # Only a dashboard that proves it holds the key gets an address carrying it.
+        print(dashboard_url(port, signed=dashboard_verified(port)))
+        return
+    if options.open_browser and dashboard_running(port):
+        if not dashboard_verified(port):
+            raise SystemExit(f"Another program is using port {port}. Close it, then open the dashboard again.")
+        open_browser(port)
+        return
+    lock = LauncherLock(DATA_DIR / f"launcher-{port}.lock")
+    try:
+        if not lock.acquire():
+            if options.open_browser:
+                open_browser(port)
             return
         marker = DATA_DIR / "current-version.txt"
         with TemporaryDirectory(prefix="handover-", dir=DATA_DIR) as temporary:
             request = Path(temporary) / "next-version"
             package = start_package(marker)
             process = launch(package, request)
-            while process.wait() == RESTART_EXIT_CODE:
-                package, process = switch(package, request, marker, port)
+            if options.open_browser:
+                threading.Thread(target=open_when_ready, args=(port, process), daemon=True).start()
+            try:
+                while process.wait() == RESTART_EXIT_CODE:
+                    package, process = switch(package, request, marker, port)
+            except KeyboardInterrupt:
+                if os.name != "nt":
+                    # The bridge got the same Ctrl+C. Give it time to disconnect the radios.
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        pass
+                stop_child(process)
+    finally:
+        lock.close()
 
 
 if __name__ == "__main__":

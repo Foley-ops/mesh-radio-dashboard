@@ -1,28 +1,52 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Local Windows dashboard and JSON bridge for MeshCore and Meshtastic radios."""
+"""Local dashboard and JSON bridge for MeshCore and Meshtastic radios."""
 import asyncio
+import hashlib
+import hmac
 import inspect
 import json
 import os
 import re
 from pathlib import Path
 from secrets import randbits
+import signal
+import socket
 import sys
 import threading
 from time import time
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import parse_qs, quote, urlsplit
 
 from bleak import BleakClient, BleakScanner
 from meshcore import MeshCore
 from meshcore.events import EventType
 from meshtastic_radio import MeshtasticRadio, ACTIONS as MESHTASTIC_ACTIONS
+from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore
 from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, UpdateManager
 
 PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
 URL = f"http://127.0.0.1:{PORT}"
+# Docker sets 0.0.0.0 and lists the names browsers use to reach the published port.
+BIND_ADDRESS = os.environ.get("MESH_DASHBOARD_HOST", "127.0.0.1")
+CONFIGURED_HOSTS = [host.strip().lower() for host in os.environ.get("MESH_DASHBOARD_ALLOWED_HOSTS", "").split(",")
+                    if host.strip()]
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}", *CONFIGURED_HOSTS}
+# Addresses printed for signing in, such as Docker's published port and LAN names.
+SIGN_IN_URLS = [f"http://{host}" for host in dict.fromkeys(CONFIGURED_HOSTS)] or [URL]
+ALLOWED_ORIGINS = {None} | {f"http://{host}" for host in ALLOWED_HOSTS}
+PAGE_PLATFORM = (TARGET or "linux").split("-")[0]
+SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "Referrer-Policy": "no-referrer",
+}
+BLE_ADDRESS = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}|[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}")
+# /dev/serial/by-id names can contain ':' (ESP32 radios use their MAC as the USB serial number).
+SERIAL_PORT = re.compile(r"COM[1-9][0-9]*|/dev/(?:[A-Za-z0-9_+-][A-Za-z0-9._+:-]*/)*[A-Za-z0-9_+-][A-Za-z0-9._+:-]*")
 GROUPS = {
     "Readings": "send_appstart send_device_query get_bat get_time get_self_telemetry get_stats_core get_stats_radio get_stats_packets get_tuning get_autoadd_config get_allowed_repeat_freq get_path_hash_mode get_custom_vars",
     "Contacts": "get_contacts get_advert_path req_status_sync req_telemetry_sync send_path_discovery_sync reset_path remove_contact",
@@ -42,18 +66,21 @@ DISCOVERY_SECONDS = 12
 DISCOVERY_TYPES = {1: "Companion", 2: "Repeater", 3: "Room server", 4: "Sensor"}
 dashboard = None
 updates = None
+token = None
 
 
 def profile(value):
     if not value:
         raise ValueError("Add a radio or provide a radio profile first.")
     protocol, transport, address = value.split(":", 2)
-    address = address.upper()
+    if not address.startswith("/"):
+        # Bluetooth addresses and COM ports are case-insensitive. Device paths are not.
+        address = address.upper()
     if protocol not in {"meshcore", "meshtastic"}:
         raise ValueError("Choose MeshCore or Meshtastic.")
-    if not ((transport == "ble" and re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", address))
-            or (transport == "usb" and re.fullmatch(r"COM[1-9][0-9]*", address))):
-        raise ValueError("Enter a Bluetooth MAC address or a Windows COM port.")
+    if not ((transport == "ble" and BLE_ADDRESS.fullmatch(address))
+            or (transport == "usb" and SERIAL_PORT.fullmatch(address))):
+        raise ValueError("Enter a Bluetooth address, or a serial port such as COM4 or /dev/ttyACM0.")
     return protocol, transport, address
 
 
@@ -99,7 +126,7 @@ async def connect(key):
         if other != key and other[1:] == key[1:]:
             await close(other)
     if protocol == "meshtastic":
-        radio = await asyncio.to_thread(MeshtasticRadio, transport, address)
+        radio = await asyncio.to_thread(MeshtasticRadio, transport, address, journal_received(":".join(key)))
     elif transport == "usb":
         radio = await MeshCore.create_serial(address, default_timeout=4)
     else:
@@ -120,6 +147,15 @@ async def connect(key):
         radio.set_keep_channel_secrets(False)
     radios[key] = radio
     return radio
+
+
+def journal_received(radio):
+    """Save Meshtastic texts as they arrive, so a reconnect or restart cannot lose unread messages."""
+    def save(message):
+        if dashboard is None:
+            return message
+        return dashboard.record_radio_result(radio, "get_msg", {}, message)
+    return save
 
 
 async def read_meshcore_secondary_slot(commands, channel_idx):
@@ -217,7 +253,8 @@ async def execute(key, action, args):
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
     async with locks.setdefault(key[1:], asyncio.Lock()):
         result = await execute_command(key, action, args)
-        if dashboard is None:
+        if dashboard is None or "saved_message" in result:
+            # Meshtastic texts are journaled when they arrive.
             return result
         try:
             return await asyncio.to_thread(dashboard.record_radio_result, ":".join(key), action, args, result)
@@ -270,7 +307,15 @@ async def discover():
                for p in list_ports.comports()]
     services = {"6e400001-b5a3-f393-e0a9-e50e24dcca9e": "meshcore",
                 "6ba1b218-15a8-461f-9fa8-5dcae273eafd": "meshtastic"}
-    for device, adv in (await BleakScanner.discover(timeout=5, return_adv=True)).values():
+    try:
+        found = await BleakScanner.discover(timeout=5, return_adv=True)
+    except Exception as exc:
+        # Keep the serial ports when Bluetooth is off or unavailable.
+        reason = str(exc) or type(exc).__name__
+        if DISTRIBUTION == "docker" and isinstance(exc, FileNotFoundError):
+            reason = "this container has no Bluetooth. Add compose.bluetooth.yaml to use it."
+        return {"devices": results, "bluetooth_error": reason}
+    for device, adv in found.values():
         label = adv.local_name or device.name or ""
         protocol = next((services[u] for u in adv.service_uuids if u in services), None)
         if not protocol:
@@ -278,7 +323,27 @@ async def discover():
         if protocol:
             results.append({"transport": "ble", "address": device.address,
                             "label": label or device.address, "protocol": protocol})
-    return results
+    return {"devices": results, "bluetooth_error": None}
+
+
+def proc_address(host, port):
+    return "%08X:%04X" % (int.from_bytes(socket.inet_aton(host), sys.byteorder), port)
+
+
+def same_user(peer, local):
+    """On Linux, tell whether a loopback client belongs to this account, from the kernel's socket table."""
+    if not sys.platform.startswith("linux") or not peer[0].startswith("127."):
+        return False
+    try:
+        rows = Path("/proc/net/tcp").read_text("ascii").splitlines()[1:]
+        client, server = proc_address(*peer[:2]), proc_address(*local[:2])
+    except (OSError, ValueError):
+        return False
+    for row in rows:
+        fields = row.split()
+        if len(fields) > 7 and fields[1] == client and fields[2] == server:
+            return int(fields[7]) == os.getuid()
+    return False
 
 
 def catalog(protocol="meshcore"):
@@ -390,23 +455,49 @@ def update_dashboard(request):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        # Log only refused or failed requests. The page polls every few seconds, and logging each
+        # answer would bury the sign-in address in the console and in docker compose logs.
+        if isinstance(code, int) and code >= 400:
+            super().log_request(code, size)
+
     def reply(self, data, status=200, kind="application/json; charset=utf-8"):
         body = data if isinstance(data, bytes) else json.dumps(data, default=str).encode()
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
     def allowed(self):
-        return self.headers.get("Host") in {f"127.0.0.1:{PORT}", f"localhost:{PORT}"} and self.headers.get("Origin") in {None, URL, f"http://localhost:{PORT}"}
+        return (self.headers.get("Host", "").lower() in ALLOWED_HOSTS
+                and self.headers.get("Origin") in ALLOWED_ORIGINS)
+
+    def authorized(self):
+        if token_matches(self.headers.get("X-Mesh-Token"), token):
+            return True
+        self.reply({"error": "This browser needs the dashboard access key.", "auth_required": True}, 401)
+        return False
 
     def do_GET(self):
         if not self.allowed():
             return self.reply({"error": "Local access only."}, 403)
         parsed = urlsplit(self.path)
+        if parsed.path == "/":
+            page = Path(__file__).with_name("index.html").read_bytes()
+            page = page.replace(b"@@APP_VERSION@@", escape(VERSION).encode("ascii"))
+            page = page.replace(b"@@PLATFORM@@", PAGE_PLATFORM.encode("ascii"))
+            return self.reply(page, kind="text/html; charset=utf-8")
+        if parsed.path == "/api/health":
+            return self.health(parse_qs(parsed.query).get("challenge", [""])[0])
+        if parsed.path == "/api/updates/status" and not token_matches(self.headers.get("X-Mesh-Token"), token):
+            # Launchers, including ones from before the access key, check a restarted version with this.
+            status = updates.status()
+            return self.reply({key: status[key] for key in ("current", "pid", "phase", "awaiting_activation")})
+        if not self.authorized():
+            return
         if parsed.path == "/api/updates/status":
             return self.reply(updates.status())
         if parsed.path == "/api/updates/check":
@@ -420,14 +511,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dashboard.snapshot(int(since) if since is not None else None))
             except (ValueError, TypeError):
                 return self.reply({"error": "Invalid dashboard revision."}, 400)
-        if parsed.path == "/":
-            page = Path(__file__).with_name("index.html").read_bytes()
-            page = page.replace(b"@@APP_VERSION@@", escape(VERSION).encode("ascii"))
-            return self.reply(page, kind="text/html; charset=utf-8")
         if parsed.path == "/api/discover":
             return self.scan()
-        if parsed.path == "/api/health":
-            return self.reply(b"Mesh Radio Dashboard", kind="text/plain; charset=utf-8")
         if parsed.path not in {"/api/catalog", "/api/status"}:
             return self.reply({"error": "Route unavailable."}, 404)
         try:
@@ -442,6 +527,20 @@ class Handler(BaseHTTPRequestHandler):
             status.update(address=key[2], protocol=key[0])
         return self.reply(status)
 
+    def health(self, challenge):
+        """Answer the launcher's health check, proving this bridge holds the access key when asked."""
+        body = b"Mesh Radio Dashboard"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if re.fullmatch(r"[0-9a-f]{32,128}", challenge):
+            proof = hmac.new(token.encode(), challenge.encode(), hashlib.sha256).hexdigest()
+            self.send_header("X-Mesh-Proof", proof)
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
     def scan(self):
         try:
             self.reply(asyncio.run_coroutine_threadsafe(discover(), loop).result(timeout=12))
@@ -451,6 +550,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get_content_type() != "application/json":
             return self.reply({"error": "Local JSON requests only."}, 403)
+        if self.path == "/api/sign-in":
+            if same_user(self.client_address, self.connection.getsockname()):
+                return self.reply({"token": token})
+            return self.reply({"error": "Open the dashboard from its launcher, or paste the access key."}, 403)
+        if not self.authorized():
+            return
         if self.path == "/api/updates/install":
             try:
                 length = int(self.headers.get("Content-Length", 0))
@@ -501,15 +606,30 @@ async def disconnect_radios():
     await asyncio.gather(*(close(key) for key in list(radios)), return_exceptions=True)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets another program share the port, so claim it exclusively there.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def run_server():
-    global dashboard, updates
+    global dashboard, updates, token
+    make_private_dir(DATA_DIR)
+    token = api_token(DATA_DIR)
     dashboard = DashboardStore(DATA_DIR / "dashboard.sqlite3")
+    match_folder_owner(DATA_DIR / "dashboard.sqlite3")
+    # Stop the same way on SIGTERM (launcher, docker stop) as on Ctrl+C, so radios disconnect cleanly.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     catalog()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     restart_requested = threading.Event()
     handover = os.environ.get("MESH_DASHBOARD_UPDATE_REQUEST")
     activation = os.environ.get("MESH_DASHBOARD_UPDATE_ACTIVATION")
-    with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:
+    with DashboardServer((BIND_ADDRESS, PORT), Handler) as server:
         def restart():
             closing = asyncio.run_coroutine_threadsafe(disconnect_radios(), loop)
             try:
@@ -521,8 +641,16 @@ def run_server():
 
         updates = UpdateManager(DATA_DIR, Path(handover) if handover else None,
                                 Path(activation) if activation else None, dashboard.backup, restart)
-        print(URL, flush=True)
-        server.serve_forever()
+        for address in SIGN_IN_URLS:
+            print(f"Dashboard: {address}/#token={quote(token, safe='')}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            closing = asyncio.run_coroutine_threadsafe(disconnect_radios(), loop)
+            try:
+                closing.result(timeout=5)
+            except TimeoutError:
+                closing.cancel()
     return RESTART_EXIT_CODE if restart_requested.is_set() else 0
 
 

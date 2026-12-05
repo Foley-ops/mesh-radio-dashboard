@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import tempfile
+import unittest
+from pathlib import Path
+
+import support  # noqa: F401
+from dashboard_store import DashboardStore
+
+RADIO = "meshcore:usb:COM4"
+
+
+def channel_info(slot, name):
+    return {"event": "channel_info", "data": {"channel_idx": slot, "channel_name": name}}
+
+
+def channel_message(slot, text, stamp):
+    return {"event": "channel_message", "data": {"channel_idx": slot, "text": text, "sender_timestamp": stamp}}
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.store = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def messages(self):
+        return self.store.snapshot()["inboxes"][RADIO]["messages"]
+
+    def test_received_message_is_saved_with_sender_time_and_hops(self):
+        result = {"event": "contact_message",
+                  "data": {"pubkey_prefix": "abcdef123456", "text": "hi", "sender_timestamp": 1700000000, "hops": 2}}
+        response = self.store.record_radio_result(RADIO, "get_msg", {}, result)
+        saved = response["saved_message"]
+        self.assertEqual(saved["peer"], "abcdef123456")
+        self.assertEqual(saved["time"], 1700000000 * 1000)
+        self.assertEqual(saved["hops"], 2)
+        self.assertEqual(len(saved["id"]), 32)
+        self.assertEqual(self.messages(), [saved])
+
+    def test_sent_channel_message_is_saved(self):
+        response = self.store.record_radio_result(
+            RADIO, "send_chan_msg", {"chan": 1, "msg": "hello"}, {"event": "command_ok", "data": {}})
+        self.assertTrue(response["saved_message"]["out"])
+        self.assertEqual(self.messages()[0]["text"], "hello")
+
+    def test_slot_holding_a_new_channel_archives_the_old_conversation(self):
+        self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 1}, channel_info(1, "#bayarea"))
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(1, "Ann: old news", 1700000000))
+        response = self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 1}, channel_info(1, "#hiking"))
+        archived = response["archived_channel"]
+        self.assertEqual(archived["name"], "#bayarea")
+        old, = self.messages()
+        self.assertEqual(old["removedChannel"], archived)
+        self.assertEqual(self.store.snapshot()["inboxes"][RADIO]["channels"], {"1": "#hiking"})
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(1, "Bo: new trail", 1700000100))
+        self.assertNotIn("removedChannel", self.messages()[1])
+
+    def test_rereading_the_same_channel_keeps_its_history(self):
+        self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 1}, channel_info(1, "#bayarea"))
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(1, "Ann: hi", 1700000000))
+        response = self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 1}, channel_info(1, "#bayarea"))
+        self.assertNotIn("archived_channel", response)
+        self.assertNotIn("removedChannel", self.messages()[0])
+
+    def test_slot_emptied_elsewhere_archives_its_conversation(self):
+        self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 2}, channel_info(2, "Club"))
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(2, "Cy: meeting", 1700000000))
+        response = self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 2}, channel_info(2, ""))
+        self.assertEqual(response["archived_channel"]["name"], "Club")
+        self.assertEqual(self.messages()[0]["removedChannel"]["name"], "Club")
+        self.assertIn(2, self.store.snapshot()["inboxes"][RADIO]["emptySlots"])
+
+    def test_removing_a_channel_archives_under_the_requested_name(self):
+        self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 3}, channel_info(3, "Club"))
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(3, "Cy: bye", 1700000000))
+        response = self.store.record_radio_result(
+            RADIO, "remove_channel", {"channel_idx": 3, "channel_name": "Club"},
+            {"event": "command_ok", "data": {"channel_idx": 3, "channel_name": ""}})
+        self.assertEqual(response["removed_channel"]["name"], "Club")
+        self.assertNotIn("archived_channel", response)
+        self.assertEqual(self.messages()[0]["removedChannel"], response["removed_channel"])
+
+    def test_snapshot_reports_unchanged_revision(self):
+        revision = self.store.set_preferences({"radio.dashboard.operatorMode": "true"})
+        self.assertEqual(self.store.snapshot(revision), {"revision": revision, "unchanged": True})
+        self.assertEqual(self.store.snapshot(revision - 1)["preferences"], {"radio.dashboard.operatorMode": "true"})
+
+    def test_migration_runs_once_per_browser_and_skips_duplicates(self):
+        message = {"text": "hi", "time": 1, "peer": "ab"}
+        inbox = {"channels": {}, "contacts": {}, "emptySlots": [], "channelScanComplete": False,
+                 "messages": [message, dict(message)]}
+        self.store.migrate("browser-1", {RADIO: "Desk"}, {}, {RADIO: inbox})
+        self.store.migrate("browser-1", {RADIO: "Desk"}, {}, {RADIO: inbox})
+        self.assertEqual(len(self.messages()), 2)
+        self.store.migrate("browser-2", {RADIO: "Desk"}, {}, {RADIO: inbox})
+        self.assertEqual(len(self.messages()), 2)
+
+    def test_backup_copies_the_database(self):
+        self.store.set_profile(RADIO, "Desk")
+        destination = Path(self.folder.name) / "backup.sqlite3"
+        self.store.backup(destination)
+        self.assertEqual(DashboardStore(destination).snapshot()["profiles"], {RADIO: "Desk"})
+
+
+if __name__ == "__main__":
+    unittest.main()

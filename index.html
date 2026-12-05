@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-platform="@@PLATFORM@@"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mesh Radio Tool v@@APP_VERSION@@</title>
 <style>
 :root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px "Segoe UI",sans-serif}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}.radio-name{font-size:clamp(2.2rem,6vw,4rem);font-weight:700;letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.25rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5;cursor:wait}.tabs{margin:24px 0}.tabs button[aria-pressed=true]{background:#233b43;border-color:var(--accent)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:19px;background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:#ffb19f}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}
@@ -96,6 +96,12 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
   <p class="radio-name" id="node" hidden></p>
   <h1 class="app-identity">Mesh Radio Tool <span class="app-version">v@@APP_VERSION@@</span></h1>
 </div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button><button id="updateCheck" type="button">Check for Updates</button></div></header>
+<section id="authPanel" class="card" aria-labelledby="authHeading" hidden>
+  <h2 id="authHeading">Sign this browser in</h2>
+  <p>The dashboard needs its access key before it can reach your radios. Open the dashboard from its launcher to sign in automatically, or paste the access key here.</p>
+  <p class="muted">The key is in the <code>api-token</code> file in the dashboard's data folder. With Docker, run <code>docker compose logs</code> to see the sign-in address.</p>
+  <form class="row" id="authForm"><label>Access key<input id="authKey" required autocomplete="off" spellcheck="false"></label><button class="primary" type="submit">Sign in</button></form>
+</section>
 <dialog id="updateDialog" aria-labelledby="updateTitle">
   <h2 id="updateTitle">Mesh Radio Tool updates</h2>
   <p id="updateVersion" class="muted"></p>
@@ -126,7 +132,7 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
 <label>Label<input id="radioLabel" required maxlength="40" placeholder="Desk radio"></label>
 <label>Firmware<select id="radioProtocol"><option value="meshcore">MeshCore</option><option value="meshtastic">Meshtastic</option></select></label>
 <label>Connection<select id="radioTransport"><option value="ble">Bluetooth</option><option value="usb">USB serial</option></select></label>
-<label>MAC address or COM port<input id="radioAddress" required placeholder="00:11:22:33:44:55 or COM4"></label>
+<label>Bluetooth address or serial port<input id="radioAddress" required placeholder="00:11:22:33:44:55 or COM4" autocomplete="off" spellcheck="false"></label>
 <button id="discoverRadios" type="button">Find radios</button>
 <label>Detected devices<select id="foundRadios"><option value="">Scan for devices</option></select></label>
 <button type="submit">Save radio</button>
@@ -224,6 +230,29 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
 </script>
 <script>
 const $=id=>document.getElementById(id);
+const tokenKey='radio.dashboard.token';
+{
+  // The launcher opens #token=…; keep the key in this browser and drop it from the address bar.
+  const supplied=new URLSearchParams(location.hash.slice(1)).get('token');
+  if(supplied){
+    localStorage.setItem(tokenKey,supplied);
+    history.replaceState(null,'',location.pathname+location.search);
+  }
+}
+$('authForm').onsubmit=event=>{
+  event.preventDefault();
+  const key=$('authKey').value.trim();
+  if(!key)return;
+  localStorage.setItem(tokenKey,key);
+  location.reload();
+};
+const platformName=document.documentElement.dataset.platform;
+const addressExamples={
+  windows:{serial:'COM4',ble:'00:11:22:33:44:55'},
+  macos:{serial:'/dev/cu.usbmodem101',ble:'the device ID from Find radios'},
+  linux:{serial:'/dev/ttyACM0',ble:'00:11:22:33:44:55'}
+}[platformName]||{serial:'/dev/ttyACM0',ble:'00:11:22:33:44:55'};
+$('radioAddress').placeholder=platformName==='macos'?'Device ID or /dev/cu.usbmodem101':addressExamples.ble+' or '+addressExamples.serial;
 const cards={send_appstart:'Node profile',send_device_query:'Firmware and hardware',get_bat:'Battery and storage',get_stats_radio:'Radio signal',get_stats_core:'System health',get_stats_packets:'Packet activity'};
 const pretty=s=>s.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 const operatorModePreference='radio.dashboard.operatorMode';
@@ -264,13 +293,34 @@ function saveSharedPreference(key,value){
   });
 }
 
+let signInAttempt=null;
+function signInHere(){
+  // On Linux the dashboard gives its key to a browser running under the same account.
+  signInAttempt??=fetch('/api/sign-in',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(res=>res.ok?res.json():null)
+    .then(data=>{
+      if(!data?.token)return false;
+      localStorage.setItem(tokenKey,data.token);
+      return true;
+    })
+    .catch(()=>false);
+  return signInAttempt;
+}
 async function api(path,body,radio=activeRadio){
   if(radio&&path.startsWith('/api/')&&!path.startsWith('/api/dashboard-state')&&!path.startsWith('/api/updates/')){
     if(body)body={...body,radio};
     else path+='?radio='+encodeURIComponent(radio);
   }
-  const res=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const data=await res.json();
+  const send=async()=>{
+    const headers={'X-Mesh-Token':localStorage.getItem(tokenKey)||''};
+    if(body)headers['Content-Type']='application/json';
+    const res=await fetch(path,body?{method:'POST',headers,body:JSON.stringify(body)}:{headers});
+    return [res,await res.json()];
+  };
+  let [res,data]=await send();
+  // The bridge checks the key before acting, so repeating a refused request is safe.
+  if(res.status===401&&data.auth_required&&await signInHere())[res,data]=await send();
+  if(res.status===401&&data.auth_required)$('authPanel').hidden=false;
   if(!res.ok) throw Error(data.error);
   if(Number.isInteger(data.dashboard_revision))reportedRevision=Math.max(reportedRevision,data.dashboard_revision);
   return data;
@@ -311,7 +361,7 @@ $('updateCheck').onclick=async()=>{
       return;
     }
     if(!result.managed){
-      updateStatus('Version '+result.latest+' is available. Open the dashboard with Open Dashboard.cmd to install it here.');
+      updateStatus('Version '+result.latest+' is available. '+(result.install_hint||'Open the dashboard with its launcher to install it here.'));
       return;
     }
     installVersion=result.latest;
@@ -923,7 +973,15 @@ function markMessagesRead(id=activeRadio){
   saveInbox(id,history);
   updateRadioTools();
 }
-function rememberChannelSlot(index,name,history=inbox){
+function rememberChannelSlot(index,name,history=inbox,archived=null){
+  const previous=history.channels[index];
+  if(previous&&previous!==name){
+    // The slot now holds a different channel. Keep the old conversation apart from it.
+    const label=archived??{id:crypto.randomUUID(),name:previous};
+    for(const message of history.messages){
+      if(message.channel===index&&!message.removedChannel)message.removedChannel=label;
+    }
+  }
   history.emptySlots=(history.emptySlots||[]).filter(slot=>slot!==index);
   if(name){
     history.channels[index]=name;
@@ -1443,7 +1501,7 @@ async function catalogImport(id=activeRadio){
     }
     if(result.event!=='channel_info'||typeof result.data?.channel_name!=='string'){skipped.push(i);continue;}
     history=inboxFor(id);
-    rememberChannelSlot(i,result.data.channel_name,history);
+    rememberChannelSlot(i,result.data.channel_name,history,result.archived_channel);
     saveInbox(id,history);
   }
   history=inboxFor(id);
@@ -1686,7 +1744,7 @@ $('addChannelForm').onsubmit=event=>{
       const current=response.data.channel_name;
       if(current===name){
         if(!hashtag)throw Error('A channel with that name already exists in slot '+i+'.');
-        rememberChannelSlot(i,name);
+        rememberChannelSlot(i,name,inbox,response.archived_channel);
         active='channel:'+i;
         $('channelSearch').value='';
         save();
@@ -1700,7 +1758,7 @@ $('addChannelForm').onsubmit=event=>{
       throw Error('Could not verify slot '+empty+'. Refresh the channel list and try again.');
     }
     if(slot.data.channel_name!==''){
-      rememberChannelSlot(empty,slot.data.channel_name);
+      rememberChannelSlot(empty,slot.data.channel_name,inbox,slot.archived_channel);
       save();
       throw Error('Slot '+empty+' is no longer empty. Choose another slot.');
     }
@@ -1711,7 +1769,7 @@ $('addChannelForm').onsubmit=event=>{
     if(result.event!=='command_ok')throw Error('The radio did not confirm the channel save.');
     const saved=await chatRequest('get_channel',{channel_idx:empty});
     if(saved.event!=='channel_info'||saved.data.channel_name!==name)throw Error('The radio accepted the change, but the read-back could not verify it. Import channels to check.');
-    rememberChannelSlot(empty,name);
+    rememberChannelSlot(empty,name,inbox,saved.archived_channel);
     active='channel:'+empty;
     $('channelSearch').value='';
     updateChannelForm();
@@ -2091,9 +2149,13 @@ $('discoverRadios').onclick=async()=>{
   $('discoverRadios').disabled=true;
   $('notice').textContent='Looking for radios…';
   try{
-    discovered=await api('/api/discover');
+    const found=await api('/api/discover');
+    discovered=found.devices;
     $('foundRadios').replaceChildren(new Option('Choose a device',''),...discovered.map((d,i)=>new Option(d.label+' · '+d.address,i)));
-    $('notice').textContent=discovered.length?'':'No devices detected. You can enter a COM port or Bluetooth address manually.';
+    const notes=[];
+    if(!discovered.length)notes.push('No devices detected. You can enter a serial port or Bluetooth address manually.');
+    if(found.bluetooth_error)notes.push('The Bluetooth search failed: '+found.bluetooth_error);
+    $('notice').textContent=notes.join(' ');
   }catch(e){$('notice').textContent=e.message;}
   finally{$('discoverRadios').disabled=false;}
 };
@@ -2172,9 +2234,14 @@ $('radioFormPanel').onkeydown=event=>{
 $('radioForm').onsubmit=async e=>{
   e.preventDefault();
   if(busy||chatBusy)return;
-  const transport=$('radioTransport').value,address=$('radioAddress').value.trim().toUpperCase();
-  if(!(transport==='usb'?/^COM[1-9][0-9]*$/:/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/).test(address)){
-    $('notice').textContent='Enter a COM port such as COM4 or a Bluetooth address such as 00:11:22:33:44:55.';
+  const transport=$('radioTransport').value,typed=$('radioAddress').value.trim();
+  // Device paths are case-sensitive. Bluetooth addresses and COM ports are not.
+  const address=typed.startsWith('/')?typed:typed.toUpperCase();
+  const valid=transport==='usb'
+    ?/^(?:COM[1-9][0-9]*|\/dev\/(?:[A-Za-z0-9_+-][A-Za-z0-9._+:-]*\/)*[A-Za-z0-9_+-][A-Za-z0-9._+:-]*)$/.test(address)
+    :/^(?:(?:[0-9A-F]{2}:){5}[0-9A-F]{2}|[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12})$/.test(address);
+  if(!valid){
+    $('notice').textContent='Enter a serial port such as '+addressExamples.serial+' or a Bluetooth address such as '+addressExamples.ble+'.';
     return;
   }
   const id=$('radioProtocol').value+':'+transport+':'+address;

@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: GPL-3.0-only
+from base64 import urlsafe_b64encode
+import unittest
+from types import SimpleNamespace
+
+import support  # noqa: F401
+import meshtastic_radio
+from meshtastic_radio import MeshtasticRadio, channel_key, received_hops
+
+LOCAL = 0x1234
+
+
+def radio(on_message=None):
+    """A MeshtasticRadio wired to a fake interface, without opening a port."""
+    device = MeshtasticRadio.__new__(MeshtasticRadio)
+    device.messages = meshtastic_radio.Queue()
+    device.on_message = on_message
+    device.interface = SimpleNamespace(
+        myInfo=SimpleNamespace(my_node_num=LOCAL),
+        nodes={"!0000abcd": {"user": {"longName": "Hilltop"}}},
+    )
+    return device
+
+
+def text_packet(**fields):
+    packet = {"from": 0xABCD, "fromId": "!0000abcd", "to": 0xFFFFFFFF, "channel": 1,
+              "rxTime": 1700000000, "hopStart": 3, "hopLimit": 1, "decoded": {"text": "hello"}}
+    packet.update(fields)
+    return packet
+
+
+class HopsTest(unittest.TestCase):
+    def test_hops_are_start_minus_limit(self):
+        self.assertEqual(received_hops({"hopStart": 3, "hopLimit": 1}), 2)
+
+    def test_direct_packet_with_bitfield_counts_zero(self):
+        self.assertEqual(received_hops({"hopStart": 0, "hopLimit": 0, "decoded": {"bitfield": 1}}), 0)
+
+    def test_unknown_or_invalid_counts_are_none(self):
+        for packet in ({}, {"hopStart": 2, "hopLimit": 3}, {"hopStart": 8, "hopLimit": 1},
+                       {"hopStart": 3, "hopLimit": 1, "viaMqtt": True},
+                       {"hopStart": 3, "hopLimit": 1, "transportMechanism": "TRANSPORT_MQTT"},
+                       {"hopStart": "3", "hopLimit": 1}):
+            with self.subTest(packet=packet):
+                self.assertIsNone(received_hops(packet))
+
+
+class ChannelKeyTest(unittest.TestCase):
+    def test_accepted_keys(self):
+        self.assertEqual(channel_key("AQ=="), b"\x01")
+        self.assertEqual(channel_key("AQ"), b"\x01")
+        self.assertEqual(len(channel_key("00" * 16)), 16)
+        self.assertEqual(len(channel_key("ff" * 32)), 32)
+        self.assertEqual(channel_key(urlsafe_b64encode(bytes(range(200, 232))).decode().rstrip("=")),
+                         bytes(range(200, 232)))
+
+    def test_rejected_keys(self):
+        for value in (None, "", "AA==", "Cw==", "abc!", "00" * 15, "AAAA" * 3):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                channel_key(value)
+
+
+class ReceiveTest(unittest.TestCase):
+    def test_channel_text_is_saved_on_arrival(self):
+        saved = []
+
+        def save(message):
+            saved.append(message)
+            return {**message, "saved_message": {"id": "1"}}
+
+        device = radio(save)
+        device.receive(text_packet(), device.interface)
+        self.assertEqual(saved[0]["event"], "channel_message")
+        self.assertEqual(saved[0]["data"]["text"], "Hilltop: hello")
+        self.assertEqual(saved[0]["data"]["hops"], 2)
+        self.assertEqual(device.messages.get_nowait()["saved_message"], {"id": "1"})
+
+    def test_direct_message_to_this_radio(self):
+        device = radio()
+        device.receive(text_packet(to=LOCAL), device.interface)
+        message = device.messages.get_nowait()
+        self.assertEqual(message["event"], "contact_message")
+        self.assertEqual(message["data"]["pubkey_prefix"], "!0000abcd")
+
+    def test_own_and_foreign_packets_are_ignored(self):
+        device = radio()
+        device.receive(text_packet(**{"from": LOCAL}), device.interface)
+        device.receive(text_packet(), SimpleNamespace())
+        device.receive(text_packet(to=0x9999), device.interface)
+        self.assertTrue(device.messages.empty())
+
+    def test_failed_save_keeps_the_message_queued(self):
+        def broken(message):
+            raise OSError("disk full")
+
+        device = radio(broken)
+        device.receive(text_packet(), device.interface)
+        message = device.messages.get_nowait()
+        self.assertNotIn("saved_message", message)
+        self.assertEqual(message["data"]["text"], "Hilltop: hello")
+
+    def test_queue_limit_only_skips_messages_already_saved(self):
+        device = radio()
+        for _ in range(meshtastic_radio.QUEUE_LIMIT):
+            device.messages.put({"saved_message": {}})
+        device.deliver({"event": "contact_message", "saved_message": {"id": "late"}})
+        self.assertEqual(device.messages.qsize(), meshtastic_radio.QUEUE_LIMIT)
+        device.deliver({"event": "contact_message", "data": {}})
+        self.assertEqual(device.messages.qsize(), meshtastic_radio.QUEUE_LIMIT + 1)
+
+    def test_get_msg_reads_the_queue(self):
+        device = radio()
+        device.interface.localNode = None
+        device.interface.getMyNodeInfo = lambda: {}
+        self.assertEqual(device.run("get_msg")["event"], "no_more_messages")
+
+
+if __name__ == "__main__":
+    unittest.main()

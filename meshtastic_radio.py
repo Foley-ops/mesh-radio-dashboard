@@ -5,9 +5,14 @@ from binascii import Error as Base64Error
 from math import isfinite
 from queue import Queue, Empty
 import re
+import sys
 from threading import Event
 from meshtastic.protobuf import admin_pb2, channel_pb2
 from pubsub import pub
+
+
+# Received texts are saved when they arrive. The queue only feeds "Read next inbox message".
+QUEUE_LIMIT = 500
 
 
 def event(event_type, **data):
@@ -42,8 +47,9 @@ def channel_key(value):
 
 
 class MeshtasticRadio:
-    def __init__(self, transport, address):
+    def __init__(self, transport, address, on_message=None):
         self.messages = Queue()
+        self.on_message = on_message
         self.interface = None
         pub.subscribe(self.receive, "meshtastic.receive.text")
         try:
@@ -103,9 +109,22 @@ class MeshtasticRadio:
         destination = packet.get("to")
         if destination in (0xffffffff, None) or packet.get("toId") == "^all":
             name = (interface.nodes or {}).get(sender, {}).get("user", {}).get("longName", sender)
-            self.messages.put(event("channel_message", channel_idx=packet.get("channel", 0), **{**data, "text": f"{name}: {text}"}))
+            self.deliver(event("channel_message", channel_idx=packet.get("channel", 0), **{**data, "text": f"{name}: {text}"}))
         elif local is None or destination == local:
-            self.messages.put(event("contact_message", pubkey_prefix=sender, **data))
+            self.deliver(event("contact_message", pubkey_prefix=sender, **data))
+
+    def deliver(self, message):
+        """Save a received text right away, then queue it for the next inbox read."""
+        if self.on_message is not None:
+            try:
+                message = self.on_message(message)
+            except Exception as exc:
+                # Keep the unsaved message queued. Reading it later retries the save.
+                print(f"Could not save a received Meshtastic message: {type(exc).__name__}: {exc}", file=sys.stderr,
+                      flush=True)
+        if "saved_message" in message and self.messages.qsize() >= QUEUE_LIMIT:
+            return  # Already in the shared history. Unsaved messages are always kept.
+        self.messages.put(message)
 
     def read_channel(self, index):
         """Request a fresh slot from the local node using the SDK's admin transport."""

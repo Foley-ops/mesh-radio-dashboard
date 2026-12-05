@@ -130,6 +130,7 @@ class DashboardStore:
         contacts_update = action == "get_contacts" and event == "contacts"
         if record is None and not slot_update and not contacts_update and capacity is None and not names:
             return result
+        retired = {}
 
         def save(state):
             history = inbox_for(state, radio)
@@ -148,6 +149,11 @@ class DashboardStore:
                 slot = data.get("channel_idx", args.get("channel_idx"))
                 name = "" if archive is not None else data.get("channel_name", args.get("channel_name"))
                 if type(slot) is int and isinstance(name, str):
+                    previous = history["channels"].get(str(slot))
+                    label = archive
+                    if label is None and previous and previous != name:
+                        # The slot now holds a different channel. Keep the old conversation apart from it.
+                        label = retired["channel"] = {"id": uuid4().hex, "name": previous}
                     history["emptySlots"] = [i for i in history["emptySlots"] if i != slot]
                     if name:
                         history["channels"][str(slot)] = name
@@ -155,10 +161,10 @@ class DashboardStore:
                         history["channels"].pop(str(slot), None)
                         history["emptySlots"].append(slot)
                         history["emptySlots"].sort()
-                    if archive is not None:
+                    if label is not None:
                         for message in history["messages"]:
                             if message.get("channel") == slot and not message.get("removedChannel"):
-                                message["removedChannel"] = archive
+                                message["removedChannel"] = label
             if "slotCapacity" in history:
                 limit = history["slotCapacity"]
                 history["channels"] = {i: n for i, n in history["channels"].items() if int(i) < limit}
@@ -171,5 +177,7 @@ class DashboardStore:
             response["saved_message"] = record
         if archive is not None:
             response["removed_channel"] = archive
+        if retired:
+            response["archived_channel"] = retired["channel"]
         return response
 
