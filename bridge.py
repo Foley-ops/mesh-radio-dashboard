@@ -180,7 +180,16 @@ async def execute_command(key, action, args):
                     raise ValueError(f"Slot {index} is no longer empty. Choose another slot.")
             if args.get("channel_secret"):
                 args["channel_secret"] = bytes.fromhex(args["channel_secret"])
-    return await run(action, args)
+    result = await run(action, args)
+    if key[0] == "meshcore" and action == "get_msg" and result.get("event") in {"channel_message", "contact_message"}:
+        data = result["data"]
+        # The SDK already decoded the hash count. 0xff identifies a direct route without a count.
+        length = data.get("path_len")
+        if length == 255:
+            data["directRoute"] = True
+        elif type(length) is int and 0 <= length <= 63:
+            data["hops"] = length
+    return result
 
 
 async def discover():
@@ -264,6 +273,12 @@ def legacy_inbox(history):
             message["channel"] = item["channel"]
         if item.get("out") is True:
             message["out"] = True
+        else:
+            hops = item.get("hops")
+            if type(hops) is int and 0 <= hops <= 63:
+                message["hops"] = hops
+            elif item.get("directRoute") is True:
+                message["directRoute"] = True
         archive = item.get("removedChannel")
         if isinstance(archive, dict) and all(isinstance(archive.get(key), str) for key in ("id", "name")):
             message["removedChannel"] = {key: archive[key] for key in ("id", "name")}

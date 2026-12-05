@@ -44,6 +44,10 @@ and **Import inbox** to bring in messages queued by the radio. Turn on
 to look up community listings by name or place. Local radio coverage and
 settings determine whether you'll receive traffic.
 
+Incoming messages show the number of relays in **Messages** and **Operator
+Mode** when the radio supplies a count. Zero hops means no repeater relayed
+the packet. MeshCore can report a direct route without giving its hop count.
+
 Select an empty slot to add a channel. MeshCore supports hashtag channels
 and named channels with a shared hexadecimal key. For Meshtastic, use the
 channel's existing shared key or generate a key for a new channel and save

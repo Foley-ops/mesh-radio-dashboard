@@ -101,7 +101,8 @@ class DashboardStore:
             timestamp = data.get("sender_timestamp")
             record = {
                 "channel": data.get("channel_idx"), "peer": data.get("pubkey_prefix"),
-                "text": data.get("text") or "", "time": timestamp * 1000 if timestamp else int(time.time() * 1000)
+                "text": data.get("text") or "", "time": timestamp * 1000 if timestamp else int(time.time() * 1000),
+                "hops": data.get("hops"), "directRoute": data.get("directRoute")
             }
         elif (action == "send_msg" and event == "message_sent") or (action == "send_chan_msg" and event == "command_ok"):
             destination = args.get("dst")

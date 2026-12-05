@@ -31,6 +31,25 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 #updateDialog a{color:var(--accent)}
 #updateDialog .row{justify-content:flex-end;margin-top:18px}
 #updateDialog [hidden]{display:none}
+.message-reply{display:block;margin-top:6px;padding:4px 8px;font-size:.8rem;line-height:1.25}
+.response-card{min-width:0}
+.response-command{font-weight:600;margin:.6rem 0 .3rem}
+.response-status{margin:.3rem 0 .8rem}
+.response-fields{display:grid;grid-template-columns:minmax(7rem,auto) minmax(0,1fr);gap:0;margin:.4rem 0}
+.response-fields dt,.response-fields dd{padding:7px 0;border-bottom:1px solid var(--line)}
+.response-fields dt{padding-right:14px}
+.response-fields dd{overflow-wrap:anywhere;white-space:pre-wrap}
+.response-fields dd .response-fields{margin:0}
+.response-fields dd .response-fields>:nth-last-child(-n+2){border-bottom:0}
+.response-list{margin:0;padding-left:1.2rem}
+.response-contacts{max-height:340px;overflow:auto}
+.response-contacts table{width:100%;border-collapse:collapse;text-align:left}
+.response-contacts th,.response-contacts td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.response-contacts th{position:sticky;top:0;background:var(--surface);color:var(--muted)}
+.response-contacts td:first-child{font-weight:600}
+.response-raw{margin-top:14px}
+.response-raw[hidden]{display:none}
+.response-raw pre{margin-top:8px}
 </style>
 <main>
 <header><div><div class="muted" id="protocol"></div><h1 id="node">Radio Dashboard</h1><div class="muted">Mesh radio dashboard</div></div><div class="row"><span id="status" class="status">No radio selected</span><button class="primary" id="refresh" disabled>Connect and refresh</button><button id="disconnect" disabled>Disconnect</button><button id="updateCheck" type="button">Check for Updates</button></div></header>
@@ -73,7 +92,13 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 <nav class="tabs" aria-label="Dashboard sections" id="tabs"></nav>
 <div id="notice" role="status"></div>
 <section id="overview" class="grid"></section>
-<section id="controls" class="grid" hidden style="display:none"><div class="card"><h2 id="section"></h2><label>Command<select id="command"></select></label><form id="form"><div id="fields"></div><button class="primary" id="run">Run command</button></form></div><div class="card"><h2>Radio response</h2><pre id="response" aria-live="polite">Choose a command to read or change the radio.</pre></div></section>
+<section id="controls" class="grid" hidden style="display:none"><div class="card"><h2 id="section"></h2><label>Command<select id="command"></select></label><form id="form"><div id="fields"></div><button class="primary" id="run">Run command</button></form></div><div class="card response-card">
+  <h2>Radio response</h2>
+  <p id="responseCommand" class="response-command" hidden></p>
+  <p id="responseStatus" class="response-status muted" role="status">Run a command to see its response.</p>
+  <div id="responseBody"></div>
+  <details id="responseRaw" class="response-raw" hidden><summary>Raw JSON</summary><pre id="response"></pre></details>
+</div></section>
 <section id="messenger" aria-label="Messages">
   <aside class="card">
     <h2>Conversations</h2>
@@ -262,6 +287,151 @@ if(completedUpdate){
   updateStatus('The dashboard has been updated.');
 }
 const units={level:'mV',battery_mv:'mV',noise_floor:'dBm',last_rssi:'dBm',last_snr:'dB',radio_freq:'MHz',radio_bw:'kHz',tx_power:'dBm',max_tx_power:'dBm',used_kb:'KB',total_kb:'KB',uptime_secs:'s',tx_air_secs:'s',rx_air_secs:'s'};
+const radioResponses=new Map();
+const responseLabels={
+  adv_lat:'Latitude',adv_lon:'Longitude',adv_name:'Name',battery_mv:'Battery voltage',channel_idx:'Channel slot',
+  chan:'Channel slot',channel_utilization:'Channel use',error_code:'Error code',hw_model:'Hardware model',
+  last_advert:'Last advertisement',last_rssi:'Last packet RSSI',last_snr:'Last packet SNR',
+  last_heard:'Last heard',lastmod:'Last updated',level:'Battery voltage',model:'Hardware model',name:'Name',
+  max_channels:'Channel capacity',node_id:'Node ID',noise_floor:'Noise floor',path_len:'Path length',
+  pubkey_prefix:'Public key prefix',public_key:'Public key',
+  radio_bw:'Bandwidth',radio_freq:'Frequency',reported_battery_percent:'Battery charge',sender_timestamp:'Sent at',
+  text:'Message',time:'Radio time',timestamp:'Timestamp',tx_air_utilization:'Transmit airtime',
+  total_kb:'Total storage',tx_power:'Transmit power',uptime_secs:'Uptime',used_kb:'Storage used',ver:'Firmware version'
+};
+const responseDates=new Set(['last_advert','last_heard','lastmod','sender_timestamp','time','timestamp']);
+const responsePercent=new Set(['reported_battery_percent','tx_air_utilization','channel_utilization']);
+const responseNumbers=new Intl.NumberFormat(undefined,{maximumFractionDigits:6});
+function responseDate(value){
+  const date=new Date(value*1000);
+  return Number.isFinite(value)&&value>0&&!Number.isNaN(date.getTime())?date.toLocaleString():'—';
+}
+function responseValue(key,value){
+  if(value===null||value===undefined||value==='')return '—';
+  if(Array.isArray(value)){
+    if(!value.length)return 'None';
+    const list=document.createElement('ul');
+    list.className='response-list';
+    for(const item of value){
+      const row=document.createElement('li');
+      row.append(responseValue('',item));
+      list.append(row);
+    }
+    return list;
+  }
+  if(typeof value==='object'){
+    const fields=responseFields(value);
+    return fields.childElementCount?fields:'None';
+  }
+  if(typeof value==='boolean')return value?'Yes':'No';
+  if(typeof value==='number'){
+    if(responseDates.has(key))return responseDate(value);
+    const unit=responsePercent.has(key)?'%':units[key]?' '+units[key]:'';
+    return responseNumbers.format(value)+unit;
+  }
+  return String(value);
+}
+function responseFields(data){
+  const fields=document.createElement('dl');
+  fields.className='response-fields';
+  for(const [key,value] of Object.entries(data)){
+    const label=document.createElement('dt'),detail=document.createElement('dd');
+    label.textContent=responseLabels[key]||pretty(key);
+    detail.append(responseValue(key,value));
+    fields.append(label,detail);
+  }
+  return fields;
+}
+function responseContacts(contacts){
+  const rows=Object.entries(contacts).map(([id,contact])=>({
+    name:String(contact?.adv_name||contact?.name||id),
+    seen:contact?.last_advert||contact?.last_heard
+  })).sort((a,b)=>a.name.localeCompare(b.name));
+  if(!rows.length)return {count:0,table:null};
+  const showSeen=rows.some(row=>Number.isFinite(row.seen)&&row.seen>0);
+  const region=document.createElement('div'),table=document.createElement('table');
+  region.className='response-contacts';
+  region.tabIndex=0;
+  region.setAttribute('role','region');
+  region.setAttribute('aria-label','Returned contacts');
+  const header=table.createTHead().insertRow(),body=table.createTBody();
+  for(const name of showSeen?['Contact name','Last activity']:['Contact name']){
+    const cell=document.createElement('th');
+    cell.scope='col';
+    cell.textContent=name;
+    header.append(cell);
+  }
+  for(const row of rows){
+    const line=body.insertRow();
+    line.insertCell().textContent=row.name;
+    if(showSeen)line.insertCell().textContent=responseDate(row.seen);
+  }
+  region.append(table);
+  return {count:rows.length,table:region};
+}
+function openRadioResponse(id,action){
+  const command=commands.find(item=>item.id===action)?.label||pretty(action);
+  const entry={command,radio:profiles.find(profile=>profile.id===id)?.label||'Radio',pending:true};
+  radioResponses.set(id,entry);
+  renderRadioResponse();
+  return entry;
+}
+function renderRadioResponse(){
+  const entry=radioResponses.get(activeRadio);
+  const command=$('responseCommand'),status=$('responseStatus'),body=$('responseBody'),raw=$('responseRaw');
+  body.replaceChildren();
+  status.className='response-status muted';
+  command.hidden=!entry;
+  command.textContent=entry?entry.command+' · '+entry.radio:'';
+  raw.hidden=!entry||!Object.hasOwn(entry,'result');
+  raw.open=false;
+  $('response').textContent=raw.hidden?'':JSON.stringify(entry.result,null,2);
+  if(!entry){status.textContent='Run a command to see its response.';return;}
+  if(entry.pending){status.textContent='Waiting for the radio…';return;}
+  if(entry.error){
+    status.className='response-status error';
+    status.textContent=entry.error;
+    return;
+  }
+
+  const result=entry.result;
+  const event=result?.event;
+  const data=result?.data;
+  if(event==='contacts'&&data&&typeof data==='object'){
+    const {count,table}=responseContacts(data);
+    status.textContent=count===0?'The radio returned no contacts.':
+      responseNumbers.format(count)+(count===1?' contact returned.':' contacts returned.');
+    if(table)body.append(table);
+    return;
+  }
+  if(event==='command_error'){
+    status.className='response-status error';
+    const reason=data?.reason;
+    const explanations={
+      ERR_CODE_UNSUPPORTED_CMD:'This radio does not support the command.',
+      ERR_CODE_NOT_FOUND:'The requested item was not found on the radio.',
+      ERR_CODE_TABLE_FULL:'The radio has no space for another entry.',
+      ERR_CODE_BAD_STATE:'The radio could not run the command in its current state.',
+      ERR_CODE_FILE_IO_ERROR:'The radio could not read or save its data.',
+      ERR_CODE_ILLEGAL_ARG:'One of the values is outside the range the radio accepts.'
+    };
+    status.textContent=explanations[reason]||(reason?'The radio rejected the command. '+reason:'The radio rejected the command.');
+  }else{
+    const summaries={
+      command_ok:'The radio accepted the command.',message_sent:'The radio accepted the message.',
+      no_more_messages:'The radio inbox is empty.',channel_info:'Channel details received.',
+      channel_message:'Channel message received.',contact_message:'Direct message received.',
+      battery_info:'Battery readings received.',time_update:'Time read from the radio.'
+    };
+    status.textContent=summaries[event]||(result?'Response received.':'The radio returned no response data.');
+  }
+  if(data&&typeof data==='object'&&!Array.isArray(data)){
+    const fields=event==='command_error'?Object.fromEntries(Object.entries(data).filter(([key])=>key!=='reason')):data;
+    if(Object.keys(fields).length)body.append(responseFields(fields));
+  }else if(data!==null&&data!==undefined&&data!==''){
+    body.append(responseValue('',data));
+  }
+}
 function storageFreePercent(data){
   const {used_kb:used,total_kb:total}=data.get_bat?.data||{};
   if(!Number.isFinite(used)||!Number.isFinite(total)||total<=0||used<0||used>total)return null;
@@ -456,6 +626,7 @@ async function perform(action,args={},confirm=false,quiet=false){
   for(const id of ['refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=true;
   updateChannelActionButtons();
   if(!quiet){$('notice').className='muted';$('notice').textContent='Waiting for the radio…';}
+  const response=action==='overview'||action==='disconnect'?null:openRadioResponse(activeRadio,action);
   try{
     const snapshot=action==='overview'?await readOverview(activeRadio):null;
     const data=snapshot?snapshot.data:await api('/api/action',{action,args,confirm});
@@ -463,12 +634,21 @@ async function perform(action,args={},confirm=false,quiet=false){
     else if(action==='disconnect'){
       overviewByRadio.delete(activeRadio);
       showCards();
-    }else $('response').textContent=JSON.stringify(data,null,2);
+    }else{
+      response.pending=false;
+      response.result=data;
+      renderRadioResponse();
+    }
     if(!pendingChannelChange&&(!quiet||selected==='Overview')){
       $('notice').className='muted';
-      $('notice').textContent=data.event==='command_error'?'The radio returned an error. See the response.':'';
+      $('notice').textContent=data?.event==='command_error'?'The radio returned an error. See the response.':'';
     }
   }catch(e){
+    if(response){
+      response.pending=false;
+      response.error=e.message;
+      renderRadioResponse();
+    }
     if(!pendingChannelChange&&(!quiet||selected==='Overview')){
       const priorReadings=quiet&&Boolean($('overview').querySelector('.snapshot'));
       $('notice').textContent=(quiet?'Automatic refresh failed: ':'')+e.message+
@@ -626,16 +806,42 @@ function canSendTo(thread,history,id){
   return kind==='contact'&&(id.startsWith('meshcore:')?/^[0-9a-f]{64}$/i:/^![0-9a-f]{8}$/i).test(key);
 }
 function canSend(){return canSendTo(active,inbox,activeRadio);}
-function messageBubble(message,history,includeConversation=false){
+function insertReplyMention(draft,name){
+  const mention='@['+name+']';
+  const previous=draft.dataset.replyMention;
+  let text=draft.value;
+  if(previous&&text.startsWith(previous+' '))text=text.slice(previous.length+1);
+  if(text===mention)text+=' ';
+  else if(!text.startsWith(mention+' '))text=mention+' '+text;
+  draft.value=text;
+  draft.dataset.replyMention=mention;
+  draft.focus();
+  draft.setSelectionRange(draft.value.length,draft.value.length);
+}
+function messageBubble(message,history,onReply,includeConversation=false){
   const bubble=document.createElement('div'),meta=document.createElement('small');
   bubble.className=message.out?'bubble out':'bubble';
   const thread=groupFor(message,history);
   const text=message.channel!==undefined&&!message.out&&message.text.includes(': ')?message.text.split(/: (.*)/s):null;
   bubble.textContent=text?text[1]:message.text;
   const sender=message.out?'You':text?text[0]:message.channel!==undefined?'Channel message':titleFor(thread,history);
-  meta.textContent=(includeConversation?titleFor(thread,history)+' · ':'')+sender+' · '+new Date(message.time).toLocaleString()
-    +(message.out?' · Accepted by radio':'');
+  const details=[sender,new Date(message.time).toLocaleString()];
+  if(includeConversation)details.unshift(titleFor(thread,history));
+  if(message.out)details.push('Accepted by radio');
+  else if(Number.isInteger(message.hops))details.push(message.hops+(message.hops===1?' hop':' hops'));
+  else if(message.directRoute===true)details.push('Direct route · hops unavailable');
+  meta.textContent=details.join(' · ');
   bubble.append(meta);
+  const name=text?.[0].trim();
+  if(name&&!/[\[\]\r\n]/.test(name)&&thread.startsWith('channel:')&&Object.hasOwn(history.channels,message.channel)){
+    const reply=document.createElement('button');
+    reply.type='button';
+    reply.className='message-reply';
+    reply.textContent='Reply';
+    reply.setAttribute('aria-label','Reply to '+name);
+    reply.onclick=()=>onReply(name,thread);
+    bubble.append(reply);
+  }
   return bubble;
 }
 function removableSlot(){
@@ -711,7 +917,8 @@ function renderChat(){
     hint.textContent=active?'No messages saved for this conversation.':'Import your radio channels and inbox to get started.';
     bubbles.append(hint);
   }
-  for(const message of messages)bubbles.append(messageBubble(message,inbox));
+  const reply=name=>insertReplyMention($('draft'),name);
+  for(const message of messages)bubbles.append(messageBubble(message,inbox,reply));
   bubbles.scrollTop=bubbles.scrollHeight;
   $('send').disabled=chatBusy||!canSend();
   $('draft').disabled=!canSend();
@@ -801,7 +1008,10 @@ async function receiveInbox(quiet=false,id=activeRadio){
       const p=result.data||{};
       if(!['contact_message','channel_message'].includes(result.event))throw Error('Inbox read stopped after '+count+' messages ('+result.event+').');
       const destination=inboxFor(id);
-      const message=result.saved_message??{channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',time:p.sender_timestamp?p.sender_timestamp*1000:Date.now()};
+      const message=result.saved_message??{
+        channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',
+        time:p.sender_timestamp?p.sender_timestamp*1000:Date.now(),hops:p.hops,directRoute:p.directRoute
+      };
       if(!result.saved_message)message.localOnly=true;
       if(message.id&&destination.messages.some(saved=>saved.id===message.id))continue;
       destination.messages.push(message);
@@ -1215,7 +1425,7 @@ function updateOperatorHistory(id){
     .sort((a,b)=>a.time-b.time);
   const visible=matches.slice(-pane.limit);
   pane.older.hidden=matches.length<=pane.limit;
-  const signature=JSON.stringify([conversation,visible]);
+  const signature=JSON.stringify([conversation,Object.keys(history.channels),visible]);
   if(signature!==pane.signature){
     const log=pane.log,previousHeight=log.scrollHeight,previousTop=log.scrollTop;
     const follow=pane.currentConversation!==conversation||previousHeight-log.clientHeight-previousTop<=20;
@@ -1226,7 +1436,15 @@ function updateOperatorHistory(id){
       empty.textContent=conversation?'No messages saved for this conversation.':'No messages saved for this radio.';
       log.append(empty);
     }
-    for(const message of visible)log.append(messageBubble(message,history,!conversation));
+    const reply=(name,thread)=>{
+      if(!canSendTo(thread,inboxFor(id),id))return;
+      if(pane.conversation.value!==thread){
+        pane.conversation.value=thread;
+        pane.conversation.onchange();
+      }
+      insertReplyMention(pane.draft,name);
+    };
+    for(const message of visible)log.append(messageBubble(message,history,reply,!conversation));
     if(pane.loadingOlder)log.scrollTop=previousTop+log.scrollHeight-previousHeight;
     else if(follow)log.scrollTop=log.scrollHeight;
     else log.scrollTop=previousTop;
@@ -1390,6 +1608,7 @@ async function selectRadio(id){
   $('radioPicker').disabled=true;
   $('switchRadio').disabled=true;
   activeRadio=id;
+  renderRadioResponse();
   $('radioPicker').value=id;
   autoOverview=!pausedRadios.has(id);
   saveSharedPreference('radio.dashboard.selected',id);

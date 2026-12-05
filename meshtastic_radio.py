@@ -13,6 +13,17 @@ def event(event_type, **data):
     return {"event": event_type, "data": data}
 
 
+def received_hops(packet):
+    if packet.get("viaMqtt") or packet.get("transportMechanism", "TRANSPORT_LORA") != "TRANSPORT_LORA":
+        return None
+    start, remaining = packet.get("hopStart", 0), packet.get("hopLimit", 0)
+    # The SDK's JSON mapping omits zero defaults. Older senders may omit hopStart entirely.
+    if type(start) is int and type(remaining) is int and 0 <= remaining <= start <= 7:
+        if start or "bitfield" in packet.get("decoded", {}):
+            return start - remaining
+    return None
+
+
 def channel_key(value):
     if not isinstance(value, str):
         raise ValueError("Enter a Meshtastic channel key.")
@@ -64,6 +75,9 @@ class MeshtasticRadio:
         if packet.get("from") == local:
             return
         data = {"text": text, "sender_timestamp": packet.get("rxTime")}
+        hops = received_hops(packet)
+        if hops is not None:
+            data["hops"] = hops
         if packet.get("to") in (0xffffffff, None) or packet.get("toId") == "^all":
             name = (interface.nodes or {}).get(sender, {}).get("user", {}).get("longName", sender)
             self.messages.put(event("channel_message", channel_idx=packet.get("channel", 0), **{**data, "text": f"{name}: {text}"}))
