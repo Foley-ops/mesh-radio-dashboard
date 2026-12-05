@@ -1,40 +1,148 @@
-# Mesh Radio Tool for Windows
+# Mesh Radio Tool
 
-Use MeshCore and Meshtastic companion radios over Windows Bluetooth or USB
-serial. The dashboard runs on your PC and opens in Brave, Edge, or Chrome.
+Use MeshCore and Meshtastic companion radios over Bluetooth or USB serial on
+Windows, macOS, and Linux, or in Docker on a Linux host. The dashboard runs on
+your computer and opens in your browser.
 
-## Download and open the dashboard
+## Download
 
-Get the Windows ZIP from the [latest GitHub release](https://github.com/rforesyth-alt/mesh-radio-dashboard/releases/latest).
+Get the file for your computer from the
+[latest release](https://github.com/Foley-ops/mesh-radio-dashboard/releases/latest).
+You don't need the source code unless you run the dashboard in Docker. Each
+download includes its own Python runtime and radio libraries, and works
+offline once extracted.
 
-This ZIP is for Windows 10 or 11 on x64 PCs. It includes the runtime and radio
-libraries. You can use it without an internet connection once extracted.
+| Computer | File |
+| --- | --- |
+| Windows 10 or 11 (x64) | `Mesh-Radio-Dashboard-vX.Y.Z-Windows-x64.zip` |
+| Mac with Apple silicon, macOS 11 or later | `Mesh-Radio-Dashboard-vX.Y.Z-macOS-arm64.tar.gz` |
+| Mac with an Intel processor, macOS 11 or later | `Mesh-Radio-Dashboard-vX.Y.Z-macOS-x64.tar.gz` |
+| Linux x64 (glibc 2.17 or later) | `Mesh-Radio-Dashboard-vX.Y.Z-Linux-x64.tar.gz` |
+| Linux arm64, such as a Raspberry Pi 4 or 5 with a 64-bit OS | `Mesh-Radio-Dashboard-vX.Y.Z-Linux-arm64.tar.gz` |
+
+`SHA256SUMS.txt` in each release lists the checksum of every download in
+the table.
+
+### Windows
 
 1. Extract the entire ZIP to a folder you can keep, such as
    `Documents\Mesh Radio Tool`.
-2. Double-click **Open Dashboard.cmd** in the extracted folder. The local
-   dashboard opens at `http://127.0.0.1:8765/` in your default browser.
+2. Double-click **Open Dashboard.cmd** in the extracted folder. The dashboard
+   opens at `http://127.0.0.1:8765/` in your default browser.
 3. Click **Add radio**. For Bluetooth, pair the radio in Windows first. For
    USB serial, plug in the radio and check its COM port in Device Manager.
    Use **Find radios** or enter a Bluetooth address or COM port, then select
    the radio firmware and click **Save radio**.
 
 Keep the `runtime` folder beside **Open Dashboard.cmd** when moving the app.
-If a previous release's bridge is still running, the launcher can reopen
-it. The bundled runtime starts on the next fresh launch.
+
+### macOS
+
+1. Double-click the downloaded `.tar.gz` to extract it, and move the
+   **Mesh Radio Dashboard** folder somewhere you can keep, such as
+   `Documents`.
+2. Double-click **Open Dashboard.command**. The release isn't signed by Apple,
+   so the first time macOS blocks it. Open **System Settings → Privacy &
+   Security**, choose **Open Anyway** for *Open Dashboard.command*, and
+   confirm. Alternatively, run this once in Terminal:
+
+   ```sh
+   xattr -dr com.apple.quarantine ~/Documents/"Mesh Radio Dashboard"
+   ```
+
+3. A Terminal window starts the dashboard and opens it in your browser. Keep
+   that window open while you use it. Press Ctrl+C or close it to stop.
+4. Allow Bluetooth access for Terminal when macOS asks. macOS shows Bluetooth
+   radios as a device ID instead of a MAC address, so use **Find radios**.
+   USB radios appear as `/dev/cu.usbmodem…` or `/dev/cu.usbserial…`.
+
+### Linux
+
+1. Extract the download: `tar -xzf Mesh-Radio-Dashboard-*.tar.gz`
+2. Run `./open-dashboard.sh` in the extracted **Mesh Radio Dashboard**
+   folder. It opens the dashboard in your browser and keeps running in that
+   terminal. Press Ctrl+C to stop it. A browser running under your own
+   account signs in by itself. Without a desktop browser, open
+   `http://127.0.0.1:8765/` and paste the key from the `api-token` file in the
+   data folder.
+3. For USB serial, add yourself to the group that owns the port, usually
+   `dialout` (`uucp` on Arch), then sign out and back in:
+   `sudo usermod -aG dialout "$USER"`. Ports appear as `/dev/ttyACM0` or
+   `/dev/ttyUSB0`. The paths under `/dev/serial/by-id/` stay the same when you
+   replug the radio.
+4. Bluetooth uses BlueZ. Pair the radio with `bluetoothctl` or your desktop's
+   Bluetooth settings first.
+
+### Docker
+
+Docker suits a 64-bit Linux computer (x64 or arm64) that stays on, such as a
+Raspberry Pi 4 or 5 with a 64-bit OS next to the radio. 32-bit systems,
+including 32-bit Raspberry Pi OS, can't build the image because some radio
+libraries aren't published for them. Docker Desktop on macOS and Windows
+can't pass USB or Bluetooth radios into containers, so use the downloads
+there.
+
+1. Download **Source code (tar.gz)** from the
+   [latest release](https://github.com/Foley-ops/mesh-radio-dashboard/releases/latest),
+   extract it, and in the extracted folder copy `.env.example` to `.env`.
+2. In `.env`, uncomment the `COMPOSE_FILE` line for your radios. For USB, also
+   set `MESH_SERIAL_DEVICE` to the port on the host, such as
+   `/dev/serial/by-id/usb-Heltec…`, and `MESH_SERIAL_GROUP` to the number of
+   the group that owns it (`stat -L -c %g` followed by that path; the
+   default, 20, suits Debian, Ubuntu, and Raspberry Pi OS). Inside the
+   container the radio is
+   always `/dev/ttyACM0`, so save it in the dashboard with that address.
+3. Build and start it with `docker compose up -d --build`. The first build
+   downloads Python and the radio libraries, so it takes a few minutes. Then
+   run `docker compose logs dashboard` and open a `Dashboard:` address it prints,
+   one for each name the dashboard answers to. That address signs your
+   browser in.
+
+The dashboard listens on `127.0.0.1:8765` of the host by default. To reach it
+from other computers on a trusted network, set `MESH_DASHBOARD_BIND=0.0.0.0`
+and list the names you'll use in `MESH_DASHBOARD_EXTRA_HOSTS`, such as
+`raspberrypi.local:8765`. Traffic is plain HTTP, so keep it on a network you
+trust.
+
+Data lives in the `dashboard-data` volume. To update, extract the new
+release's source code, copy your `.env` into it, and run
+`docker compose up -d --build` in that folder. The new container keeps the
+same volume.
+
+The Bluetooth add-on runs the container as root with the host's system D-Bus,
+because BlueZ only accepts requests from users its D-Bus policy allows. Root
+on the system bus can also manage the host's services, so anyone holding the
+access key could take over the host. When you use the add-on, keep the
+dashboard on `127.0.0.1` and don't share the key.
+
+## Access key
+
+The dashboard only answers browsers that hold its access key. The launcher
+signs your browser in when it opens the dashboard, and the browser remembers
+the key. On Linux the dashboard gives the key to a browser running under the
+same account, so the key never appears in a command line that other accounts
+can read. If the dashboard asks for the key, open it from the launcher again,
+or paste the key from the `api-token` file in the data folder. In Docker,
+`docker compose logs dashboard` shows the sign-in address. The key stops
+other programs, other accounts on the same computer, and websites you visit
+from controlling your radios.
+
+Before the launcher hands the key to a running dashboard, the dashboard must
+prove it already holds the key. If another program has taken the port, the
+launcher says so instead of opening it.
 
 ## Update the dashboard
 
-Use **Check for Updates** in the dashboard header. If GitHub has a newer
-Windows x64 ZIP, choose **Install and restart**. The app verifies GitHub's
-checksum, installs the new version beside the previous one, and backs up
-the saved database before restarting. If the new version fails to start,
+Use **Check for Updates** in the dashboard header. If a newer release is
+available for your platform, choose **Install and restart**. The app verifies
+GitHub's checksum, installs the new version beside the previous one, and backs
+up the saved database before restarting. If the new version fails to start,
 the previous version reopens.
 
-Your profiles, messages, and Operator Mode preferences are in the shared
-local database. Keep your existing launcher in its folder so it can open
-the currently installed version. If you run the bridge directly for
-development, use **Open Dashboard.cmd** to install updates from the UI.
+Updates install from the launcher, so start the dashboard with **Open
+Dashboard** (`.cmd`, `.command`, or `open-dashboard.sh`). Keep the launcher in
+its folder so it can open the installed version. In Docker, rebuild from the
+new release's source code instead, as described under Docker.
 
 ## Channels and messages
 
@@ -43,6 +151,10 @@ and **Import inbox** to bring in messages queued by the radio. Turn on
 **Receive while open** for automatic inbox checks. Use **Find public channels**
 to look up community listings by name or place. Local radio coverage and
 settings determine whether you'll receive traffic.
+
+Meshtastic radios don't keep a message queue, so the dashboard saves each
+Meshtastic message as soon as it arrives. Disconnecting, reconnecting, or
+updating doesn't lose them.
 
 Incoming messages show the number of relays in **Messages** and **Operator
 Mode** when the radio supplies a count. Zero hops means no repeater relayed
@@ -53,7 +165,9 @@ and named channels with a shared hexadecimal key. For Meshtastic, use the
 channel's existing shared key or generate a key for a new channel and save
 it before closing the form. The dashboard checks the slot before writing.
 Secondary channels can be removed from the conversation list. Their saved
-messages remain under **Removed channels**.
+messages remain under **Removed channels**. If a slot later holds a different
+channel, for example after a change in another app, the earlier
+conversation also moves to **Removed channels** under its old name.
 
 ## Several radios
 
@@ -66,17 +180,28 @@ for the same radio.
 
 ## Your saved data
 
-Profiles, message history, and Operator Mode preferences are shared by
-browsers on this PC and stored in
-`%LOCALAPPDATA%\MeshCoreDashboard\dashboard.sqlite3`. The ZIP contains the
-program and setup files. Every recipient sets up their own radios. Keep the
-database private and separate from copies of the program you share.
+Profiles, message history, Operator Mode preferences, and the access key are
+shared by browsers on this computer and stored in:
+
+| System | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\MeshCoreDashboard` |
+| macOS | `~/Library/Application Support/MeshCoreDashboard` |
+| Linux | `~/.local/share/MeshCoreDashboard` (or `$XDG_DATA_HOME`) |
+| Docker | the `dashboard-data` volume |
+
+Set `MESH_DASHBOARD_DATA` to use another folder. The downloads contain only
+the program. Every recipient sets up their own radios. Keep the data folder
+private and separate from copies of the program you share.
 
 ## Local API
 
-The bridge listens on the loopback interface. Read `GET /api/catalog` for
-available commands. Send JSON to `POST /api/action` with an action and
-arguments. You can specify a saved radio ID, such as `meshtastic:usb:COM4`,
+The bridge listens on the loopback interface. Send the access key in an
+`X-Mesh-Token` header with every `/api/` request. Only `GET /api/health` and
+the version summary from `GET /api/updates/status` answer without it.
+Read `GET /api/catalog` for available commands. Send JSON to
+`POST /api/action` with an action and arguments. You can specify a saved
+radio ID, such as `meshtastic:usb:COM4` or `meshtastic:usb:/dev/ttyACM0`,
 with `radio`. Commands that transmit, change settings, query remote nodes,
 or consume messages require `"confirm":true`.
 
@@ -85,11 +210,14 @@ The bundled MeshCore public channel listings come from the
 
 ## Bundled components
 
-This distribution includes Python 3.14.10 from the Python Software
-Foundation. See `runtime/LICENSE.txt` in the Windows ZIP and the
+The Windows download includes Python 3.14.10 from the Python Software
+Foundation. The macOS and Linux downloads include Python 3.14.10 from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone).
+See `runtime/LICENSE.txt` (Windows) or `runtime/licenses` (macOS and
+Linux), and the
 [upstream release](https://www.python.org/downloads/release/python-31410/).
 Package notices and licenses are in each dependency's `.dist-info`
-directory under `runtime/packages`.
+directory under the runtime's packages folder.
 
 Source archives for the bundled Meshtastic and Certifi packages are in
 `third-party-source`.
@@ -100,11 +228,48 @@ The dashboard source is licensed under the GNU General Public License,
 version 3 only. See [LICENSE](LICENSE) for the full text.
 Bundled third-party components retain their respective licenses.
 
-## Build the Windows ZIP from source
+## For maintainers
 
-For maintainers, run `python build_windows_zip.py output.zip` from this
-checkout with Python 3.12 or newer and pip available. The build downloads
-the pinned Windows x64 runtime, library packages listed in
-`requirements.txt`, and the corresponding third-party source archives.
-People using the finished Windows ZIP can run it by extracting it and
-opening `Open Dashboard.cmd`.
+### Run from source and test
+
+With Python 3.14:
+
+```sh
+python -m pip install --require-hashes -r requirements.txt
+python -m unittest discover -s tests
+python bridge.py
+```
+
+`requirements.in` lists the direct dependencies. `requirements.txt` pins every
+dependency with hashes for all platforms. Regenerate it with the command at
+its top.
+
+### Build a download
+
+Install [uv](https://docs.astral.sh/uv/) and Python 3.14, then run, from a
+clean checkout:
+
+```sh
+python build_release.py linux-x64    # or windows-x64, macos-arm64, macos-x64, linux-arm64
+```
+
+The archive is written to `dist/`. Any platform can build any target: the
+build downloads the pinned runtime and installs each dependency as that
+platform's wheel. `tests/smoke_bundle.py` starts an extracted download and
+checks that it answers.
+
+### Publish a release
+
+1. Set `VERSION` to the new version, such as `1.3.1`, and commit it.
+2. Tag the commit and push the tag:
+   `git tag v1.3.1 && git push origin v1.3.1`
+
+The **Release** workflow runs the tests on Windows, macOS, and Linux, checks
+that the Docker Compose setup builds and answers on x64 and arm64 Linux,
+builds all five downloads,
+and starts four of them on matching runners. The macOS Intel download is
+built but not started, because no Intel Mac runner is used. The workflow then
+creates the GitHub release with the downloads and `SHA256SUMS.txt`. Docker
+users build their own image from the release's source code, so nothing is
+published to a container registry. Run the workflow by hand from the Actions
+tab to build and test without publishing.
