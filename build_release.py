@@ -66,9 +66,9 @@ RUNTIME_PRUNE = (
     f"lib/python{PYTHON_VERSION}/tkinter/", f"lib/python{PYTHON_VERSION}/turtledemo/",
 )
 COMMON_FILES = (
-    "LICENSE", "README.md", "VERSION", "bridge.py", "build_release.py", "dashboard_launcher.py",
-    "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py", "index.html",
-    "meshtastic_radio.py", "requirements.in", "requirements.txt",
+    "LICENSE", "README.md", "VERSION", "bridge.py", "build_release.py", "channel_library.py",
+    "dashboard_launcher.py", "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py",
+    "index.html", "meshtastic_radio.py", "requirements.in", "requirements.txt",
 )
 LAUNCHERS = {
     "windows-x64": ("Open Dashboard.cmd",),

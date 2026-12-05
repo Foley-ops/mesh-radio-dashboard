@@ -32,6 +32,11 @@ class DashboardStore:
             db.execute("CREATE TABLE IF NOT EXISTS dashboard (revision INTEGER NOT NULL, value TEXT NOT NULL)")
             db.execute("INSERT INTO dashboard SELECT 0, ? WHERE NOT EXISTS (SELECT 1 FROM dashboard)",
                        (encode(initial),))
+            db.execute("CREATE TABLE IF NOT EXISTS scope_resets (radio TEXT PRIMARY KEY)")
+            db.execute("""CREATE TABLE IF NOT EXISTS saved_channels (
+                radio TEXT NOT NULL, id TEXT PRIMARY KEY, name TEXT NOT NULL, settings BLOB NOT NULL,
+                scope TEXT NOT NULL DEFAULT '', UNIQUE(radio, name, settings)
+            )""")
 
     def backup(self, destination):
         with closing(sqlite3.connect(self.path)) as db, closing(sqlite3.connect(destination)) as copy:
@@ -47,11 +52,14 @@ class DashboardStore:
         return {"revision": revision, **json.loads(raw)}
 
     def update(self, edit):
+        return self.update_with_db(lambda state, db: edit(state))
+
+    def update_with_db(self, edit):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             revision, raw = db.execute("SELECT revision, value FROM dashboard").fetchone()
             state = json.loads(raw)
-            result = edit(state)
+            result = edit(state, db)
             updated = encode(state)
             if updated != raw:
                 revision += 1
@@ -92,6 +100,156 @@ class DashboardStore:
 
     def set_profile(self, radio, label):
         return self.update(lambda state: state["profiles"].update({radio: label}))[0]
+
+    def set_channel_scope(self, radio, slot, name, scope):
+        def edit(state):
+            history = state["inboxes"].get(radio, {})
+            if history.get("channels", {}).get(slot) != name:
+                raise ValueError("This channel has changed. Import channels and contacts, then choose its scope again.")
+            scopes = history.setdefault("channelScopes", {})
+            if scope:
+                scopes[slot] = {"name": name, "scope": scope}
+            else:
+                scopes.pop(slot, None)
+        return self.update(edit)[0]
+
+    def channel_scope(self, radio, slot):
+        history = self.snapshot()["inboxes"].get(radio, {})
+        return history.get("channelScopes", {}).get(str(slot))
+
+    def scope_reset_pending(self, radio):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT 1 FROM scope_resets WHERE radio=?", (radio,)).fetchone() is not None
+
+    def mark_scope_reset(self, radio, pending):
+        statement = ("INSERT OR IGNORE INTO scope_resets VALUES (?)" if pending
+                     else "DELETE FROM scope_resets WHERE radio=?")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute(statement, (radio,))
+
+    def channel_library(self, radio):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            revision, raw = db.execute("SELECT revision, value FROM dashboard").fetchone()
+            history = json.loads(raw)["inboxes"].get(radio, {})
+            saved = db.execute("SELECT id, name FROM saved_channels WHERE radio=? ORDER BY name COLLATE NOCASE, rowid",
+                               (radio,)).fetchall()
+        return {"revision": revision, "capacity": history.get("slotCapacity"), "slots": history.get("librarySlots", {}),
+                "checked_at": history.get("libraryCheckedAt"),
+                "saved": [{"id": channel_id, "name": name} for channel_id, name in saved]}
+
+    def saved_channel(self, radio, channel_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            found = db.execute("SELECT name, settings FROM saved_channels WHERE radio=? AND id=?",
+                               (radio, channel_id)).fetchone()
+        if found is None:
+            raise ValueError("Choose a saved channel for this radio.")
+        return found
+
+    def retain_channels(self, radio, entries, network_key=None):
+        """Keep channel settings in a separate table that never enters the dashboard snapshot."""
+        def keep(state, db):
+            history = inbox_for(state, radio)
+            known = history.get("librarySlots", {})
+            scopes = history.get("channelScopes", {})
+            ids = {}
+            added = 0
+            for slot, (name, settings) in entries.items():
+                index = str(slot)
+                known_id = known.get(index, {}).get("id")
+                if network_key is None:
+                    matching = db.execute("SELECT id, settings FROM saved_channels WHERE radio=? AND name=? AND settings=?",
+                                          (radio, name, settings)).fetchall()
+                else:
+                    key = network_key(settings)
+                    candidates = db.execute("SELECT id, settings FROM saved_channels WHERE radio=? AND name=? ORDER BY rowid",
+                                            (radio, name)).fetchall()
+                    matching = [(candidate_id, saved) for candidate_id, saved in candidates if network_key(saved) == key]
+                if matching:
+                    exact = next((row for row in matching if row[1] == settings), None)
+                    same_slot = next((row for row in matching if row[0] == known_id), None)
+                    channel_id, saved = exact or same_slot or matching[0]
+                    if slot is not None and saved != settings:
+                        db.execute("UPDATE saved_channels SET settings=? WHERE id=?", (settings, channel_id))
+                else:
+                    channel_id = uuid4().hex
+                    db.execute("INSERT INTO saved_channels (radio, id, name, settings) VALUES (?, ?, ?, ?)",
+                               (radio, channel_id, name, settings))
+                    added += 1
+                if slot is not None and (known_id == channel_id or (
+                        known_id is None and history["channels"].get(index) == name)):
+                    db.execute("UPDATE saved_channels SET scope=? WHERE id=?",
+                               (scopes.get(index, {}).get("scope", ""), channel_id))
+                ids[slot] = channel_id
+            if added:
+                history["savedChannelCount"] = history.get("savedChannelCount", 0) + added
+            return ids, added
+        return self.update_with_db(keep)[1]
+
+    def verify_channel_destination(self, radio, slot, name, channel_id):
+        history = self.snapshot()["inboxes"].get(radio, {})
+        index = str(slot)
+        entry = history.get("librarySlots", {}).get(index)
+        current = history.get("channels", {}).get(index)
+        if (entry and (entry.get("unverified") or entry["name"] != name)
+                or current is not None and current != name
+                or slot in history.get("emptySlots", [])
+                or channel_id is not None and (entry or {}).get("id") != channel_id):
+            raise ValueError("The channel in this slot changed. Refresh the channel list and choose a destination before sending.")
+
+    def record_library_slots(self, radio, slots, capacity=None, *, archived=None):
+        def save(state, db):
+            history = inbox_for(state, radio)
+            recorded = history.setdefault("librarySlots", {})
+            scopes = history.setdefault("channelScopes", {})
+            if capacity is not None:
+                history["slotCapacity"] = capacity
+                history["libraryCheckedAt"] = int(time.time() * 1000)
+                for index in list(recorded):
+                    if int(index) >= capacity or int(index) not in slots:
+                        recorded.pop(index)
+                history["emptySlots"] = []
+            for slot, entry in slots.items():
+                index = str(slot)
+                previous = recorded.pop(index, {})
+                previous_name = history["channels"].get(index, "")
+                history["emptySlots"] = [empty for empty in history["emptySlots"] if empty != slot]
+                if entry is None:
+                    recorded[index] = {**previous, "unverified": True}
+                    continue
+                recorded[index] = entry
+                name, channel_id = entry["name"], entry.get("id")
+                previous_id = (archived or {}).get(slot, previous.get("id"))
+                changed = name != previous_name or (previous_id is not None and previous_id != channel_id)
+                if changed:
+                    scopes.pop(index, None)
+                    if previous_name:
+                        archive = {"id": previous_id or uuid4().hex, "name": previous_name}
+                        for message in history["messages"]:
+                            if message.get("channel") == slot and not message.get("removedChannel"):
+                                message["removedChannel"] = archive
+                if channel_id:
+                    scope, = db.execute("SELECT scope FROM saved_channels WHERE radio=? AND id=?",
+                                        (radio, channel_id)).fetchone()
+                    if changed and scope:
+                        scopes[index] = {"name": name, "scope": scope}
+                    for message in history["messages"]:
+                        if (message.get("removedChannel") or {}).get("id") == channel_id:
+                            message.pop("removedChannel")
+                            message["channel"] = slot
+                if name:
+                    history["channels"][index] = name
+                else:
+                    history["channels"].pop(index, None)
+                    history["emptySlots"].append(slot)
+            limit = history.get("slotCapacity", 256)
+            history["channels"] = {index: name for index, name in history["channels"].items() if int(index) < limit}
+            history["channelScopes"] = {index: scope for index, scope in scopes.items() if index in history["channels"]}
+            history["emptySlots"].sort()
+            history["channelScanComplete"] = len(recorded) == limit and not any(
+                entry.get("unverified") for entry in recorded.values()
+            )
+        return self.update_with_db(save)[0]
 
     def record_radio_result(self, radio, action, args, result):
         """Journal a successful radio operation before returning its HTTP response."""
@@ -149,11 +307,21 @@ class DashboardStore:
                 slot = data.get("channel_idx", args.get("channel_idx"))
                 name = "" if archive is not None else data.get("channel_name", args.get("channel_name"))
                 if type(slot) is int and isinstance(name, str):
-                    previous = history["channels"].get(str(slot))
+                    index = str(slot)
+                    known = history.get("librarySlots", {})
+                    loaded = known.get(index, {})
+                    previous = history["channels"].get(index)
                     label = archive
                     if label is None and previous and previous != name:
                         # The slot now holds a different channel. Keep the old conversation apart from it.
                         label = retired["channel"] = {"id": uuid4().hex, "name": previous}
+                    if label is not None and loaded.get("id") and loaded.get("name") == label["name"]:
+                        # Use the saved channel's id, so loading it from the library restores this conversation.
+                        label["id"] = loaded["id"]
+                    if action != "get_channel" or loaded.get("name") != name:
+                        known.pop(index, None)
+                    if not name or previous != name:
+                        history.get("channelScopes", {}).pop(index, None)
                     history["emptySlots"] = [i for i in history["emptySlots"] if i != slot]
                     if name:
                         history["channels"][str(slot)] = name
@@ -167,7 +335,12 @@ class DashboardStore:
                                 message["removedChannel"] = label
             if "slotCapacity" in history:
                 limit = history["slotCapacity"]
+                if "librarySlots" in history:
+                    history["librarySlots"] = {i: entry for i, entry in history["librarySlots"].items() if int(i) < limit}
                 history["channels"] = {i: n for i, n in history["channels"].items() if int(i) < limit}
+                if "channelScopes" in history:
+                    history["channelScopes"] = {i: setting for i, setting in history["channelScopes"].items()
+                                                if i in history["channels"]}
                 history["emptySlots"] = [i for i in history["emptySlots"] if i < limit]
                 history["channelScanComplete"] = len(history["channels"]) + len(history["emptySlots"]) == limit
 

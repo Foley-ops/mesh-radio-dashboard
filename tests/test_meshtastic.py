@@ -161,6 +161,9 @@ class BluetoothCloseTest(unittest.TestCase):
 
         client.async_run(radio_dropped()).result(5)
         self.assertTrue(self.finishes(client._eventThread.join))
+        # The loop thread stops inside cleanup, just before the client is cleared. Wait for cleanup to finish.
+        for thread in [t for t in threading.enumerate() if t.name == "BLEClose"]:
+            thread.join(5)
         self.assertIsNone(interface.client)
 
     def test_failed_close_can_be_retried(self):
@@ -194,6 +197,75 @@ class BluetoothCloseTest(unittest.TestCase):
             MeshtasticRadio("ble", "A59352A5-5136-A15A-2293-D8FD6529DB2F")
         self.assertIn("isn't advertising", str(caught.exception))
         self.assertNotIn("--ble-scan", str(caught.exception))
+
+    def test_dropped_link_reports_disconnected_at_once(self):
+        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        interface.isConnected.set()
+        cleaning, release = threading.Event(), threading.Event()
+
+        def slow_cleanup():
+            cleaning.set()
+            release.wait(5)
+
+        with mock.patch("meshtastic.ble_interface.BLEInterface.close", side_effect=slow_cleanup):
+            async def radio_dropped():
+                interface.close()
+
+            client.async_run(radio_dropped()).result(5)
+            self.assertFalse(interface.isConnected.is_set(), "A dropped link must read as disconnected at once")
+            self.assertTrue(cleaning.wait(5))
+            release.set()
+            for thread in [t for t in threading.enumerate() if t.name == "BLEClose"]:
+                thread.join(5)
+        client.close()
+
+    def test_second_close_waits_for_the_first(self):
+        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        cleaning, release = threading.Event(), threading.Event()
+        calls = []
+
+        def slow_cleanup():
+            calls.append(1)
+            cleaning.set()
+            release.wait(5)
+
+        with mock.patch("meshtastic.ble_interface.BLEInterface.close", side_effect=slow_cleanup):
+            first = threading.Thread(target=interface.close, daemon=True)
+            first.start()
+            self.assertTrue(cleaning.wait(5))
+            second = threading.Thread(target=interface.close, daemon=True)
+            second.start()
+            second.join(0.3)
+            self.assertTrue(second.is_alive(), "A second close() returned before the link was released")
+            release.set()
+            first.join(5)
+            second.join(5)
+        self.assertFalse(second.is_alive())
+        self.assertEqual(len(calls), 1)
+        client.close()
+
+    def test_half_built_bluetooth_interface_releases_the_link(self):
+        from meshtastic.ble_interface import BLEClient
+        made = {}
+
+        def setup_fails_after_connecting(interface, **options):
+            # Like BLEInterface: the link is up, then waiting for the radio's settings times out.
+            client = made["client"] = BLEClient()
+
+            class Link:
+                async def disconnect(self):
+                    interface.close()
+
+            client.bleak_client = Link()
+            interface.isConnected = threading.Event()
+            interface.client, interface._want_receive, interface._receiveThread = client, False, None
+            raise TimeoutError("Timed out waiting for the radio's settings")
+
+        with mock.patch("meshtastic.ble_interface.BLEInterface.__init__", setup_fails_after_connecting), \
+                self.assertRaises(TimeoutError):
+            meshtastic_radio.open_interface(meshtastic_radio.bluetooth_interface(),
+                                            address="AA:BB:CC:DD:EE:FF", timeout=20)
+        self.assertTrue(self.finishes(made["client"]._eventThread.join), "The half-built link stayed open")
 
 
 if __name__ == "__main__":

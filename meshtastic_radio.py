@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Map Meshtastic's client API to the dashboard's common operations."""
+from asyncio import get_running_loop
 from base64 import b64decode
 from binascii import Error as Base64Error
 from functools import cache
+from hashlib import sha256
 from math import isfinite
 from queue import Queue, Empty
 import re
 import sys
-from threading import Event, Thread, current_thread
-from meshtastic.protobuf import admin_pb2, channel_pb2
+from threading import Event, Lock, Thread
+from meshtastic.protobuf import admin_pb2, channel_pb2, config_pb2
+from meshtastic.util import DEFAULT_KEY
 from pubsub import pub
 
 
@@ -28,26 +31,36 @@ def bluetooth_interface():
     class DashboardBLEInterface(BLEInterface):
         # Works around meshtastic/python issue #921, fixed upstream by PR #976 (merged 2026-11-20, not in
         # 2.7.11). Remove this class once the bundled meshtastic release includes that fix.
-        _closing = False
+        _closed = False
         _exit_handler = None  # Not set yet when setup fails after the radio connected.
+
+        def __new__(cls, *args, **kwargs):
+            # Made before __init__ runs, so an interface whose setup failed partway can still close.
+            interface = super().__new__(cls)
+            interface._close_lock = Lock()
+            return interface
 
         def close(self):
             # BLEInterface passes close() to bleak as its disconnect callback, and bleak calls that on
             # the client's event loop thread. close() then waits for a disconnect on that same loop,
-            # which never finishes. Close once, and never from the loop's own thread.
-            if self._closing:
-                return
-            self._closing = True
-            client = getattr(self, "client", None)
-            if client is not None and current_thread() is getattr(client, "_eventThread", None):
-                # The radio dropped the link by itself. Finish closing on another thread.
-                Thread(target=super().close, name="BLEClose", daemon=True).start()
-                return
+            # which never finishes. Report the link down at once, and never clean up on a loop's thread.
+            connected = getattr(self, "isConnected", None)
+            if connected is not None:
+                connected.clear()
             try:
-                super().close()
-            except BaseException:
-                self._closing = False  # Let a later close() try again, as upstream does.
-                raise
+                get_running_loop()
+            except RuntimeError:
+                return self._finish_close()
+            # The radio dropped the link by itself. Finish closing on another thread.
+            Thread(target=self._finish_close, name="BLEClose", daemon=True).start()
+
+        def _finish_close(self):
+            # Close once. A second close() waits for the first, so a reconnect starts only after the link
+            # is released. If cleanup raises, a later close() can try again, as upstream allows.
+            with self._close_lock:
+                if not self._closed:
+                    super().close()
+                    self._closed = True
 
     return DashboardBLEInterface
 
@@ -92,6 +105,41 @@ def channel_key(value):
     if len(key) in (16, 32) or (len(key) == 1 and 1 <= key[0] <= 10):
         return key
     raise ValueError("Use a 16- or 32-byte key, or a Meshtastic preset key such as AQ==.")
+
+
+def channel_network_key(settings):
+    """Compare the network key across preset and expanded key encodings."""
+    key = channel_pb2.ChannelSettings.FromString(settings).psk
+    if key == b"\0":
+        return b""
+    if len(key) == 1 and 1 <= key[0] <= 10:
+        return DEFAULT_KEY[:-1] + bytes((DEFAULT_KEY[-1] + key[0] - 1,))
+    return key
+
+
+LORA_FIELDS = config_pb2.Config.LoRaConfig.DESCRIPTOR.fields_by_name
+LORA_REGIONS = LORA_FIELDS["region"].enum_type
+LORA_PRESETS = LORA_FIELDS["modem_preset"].enum_type
+
+
+def lora_config_view(config):
+    def options(enum):
+        return [{"value": item.number, "name": item.name} for item in enum.values]
+
+    return {
+        "revision": sha256(config.SerializeToString(deterministic=True)).hexdigest(),
+        "settings": {
+            "region": config.region,
+            "preset": config.modem_preset if config.use_preset else None,
+            "frequency_slot": config.channel_num,
+            "frequency_override": config.override_frequency,
+            "bandwidth": config.bandwidth,
+            "spread_factor": config.spread_factor,
+            "coding_rate": config.coding_rate,
+        },
+        "regions": options(LORA_REGIONS),
+        "presets": options(LORA_PRESETS),
+    }
 
 
 class MeshtasticRadio:
@@ -139,6 +187,7 @@ class MeshtasticRadio:
                 "hops": hops if not mqtt and type(hops) is int and 0 <= hops <= 7 else None,
                 "snr": snr if not mqtt and type(snr) in (int, float) and isfinite(snr) else None,
                 "via_mqtt": mqtt, "last_heard": entry.get("lastHeard"),
+                "details": entry.copy(),
             })
         return event("nearby_nodes", nodes=nodes)
 
@@ -176,8 +225,8 @@ class MeshtasticRadio:
             return  # Already in the shared history. Unsaved messages are always kept.
         self.messages.put(message)
 
-    def read_channel(self, index):
-        """Request a fresh slot from the local node using the SDK's admin transport."""
+    def read_admin(self, request, field):
+        """Read a response from the local node through the SDK's admin transport."""
         local = self.interface.localNode
         received = Event()
         response = None
@@ -185,17 +234,74 @@ class MeshtasticRadio:
         def on_response(packet):
             nonlocal response
             admin = packet.get("decoded", {}).get("admin", {}).get("raw")
-            if admin is not None and admin.HasField("get_channel_response"):
-                response = admin.get_channel_response
+            if admin is not None and admin.HasField(field):
+                response = getattr(admin, field)
             received.set()
 
-        request = admin_pb2.AdminMessage(get_channel_request=index + 1)
         packet = local._sendAdmin(request, onResponse=on_response)
         if not received.wait(6) and packet is not None:
             self.interface.responseHandlers.pop(packet.id, None)
+        return response
+
+    def read_channel(self, index):
+        request = admin_pb2.AdminMessage(get_channel_request=index + 1)
+        response = self.read_admin(request, "get_channel_response")
         if response is None or response.index != index:
             raise RuntimeError(f"The radio did not return a fresh reading for channel slot {index}.")
         return response
+
+    def read_lora_settings(self):
+        request = admin_pb2.AdminMessage(get_config_request=admin_pb2.AdminMessage.LORA_CONFIG)
+        response = self.read_admin(request, "get_config_response")
+        if response is None or not response.HasField("lora"):
+            raise RuntimeError("The radio did not return its LoRa settings. Check the connection and try again.")
+        self.interface.localNode.localConfig.lora.CopyFrom(response.lora)
+        return response.lora
+
+    def just_connected_lora_settings(self):
+        """Read the config delivered during a newly completed connection handshake."""
+        config = self.interface.localNode.localConfig
+        if not self.is_connected or not config.HasField("lora"):
+            raise RuntimeError("The radio did not include LoRa settings when it connected.")
+        return config.lora
+
+    def write_lora_settings(self, region, preset, frequency_slot, clear_frequency_override, revision):
+        current = self.read_lora_settings()
+        before = lora_config_view(current)
+        if revision != before["revision"]:
+            raise ValueError("LoRa settings changed since you opened this form. Read them again before saving.")
+        if type(region) is not int or (region != current.region and region not in LORA_REGIONS.values_by_number):
+            raise ValueError("Choose a region supported by the radio.")
+        if preset is None:
+            if current.use_preset:
+                raise ValueError("Choose a modem preset.")
+        elif type(preset) is not int or (preset not in LORA_PRESETS.values_by_number
+                                       and preset != before["settings"]["preset"]):
+            raise ValueError("Choose a modem preset supported by the radio.")
+        if type(frequency_slot) is not int or not 0 <= frequency_slot <= 0xFFFFFFFF:
+            raise ValueError("Enter a whole frequency slot number or 0 for automatic.")
+        if type(clear_frequency_override) is not bool:
+            raise ValueError("Choose whether to clear the fixed frequency override.")
+        if (current.override_frequency and not clear_frequency_override
+                and (region != current.region or frequency_slot != current.channel_num)):
+            raise ValueError("Clear the fixed frequency override before changing the region or slot.")
+
+        updated = config_pb2.Config.LoRaConfig()
+        updated.CopyFrom(current)
+        updated.region = region
+        updated.channel_num = frequency_slot
+        if preset is not None:
+            updated.use_preset = True
+            updated.modem_preset = preset
+        if clear_frequency_override:
+            updated.override_frequency = 0
+        if updated == current:
+            return before, False
+        # Only the explicit fields above change. Send the rest of the current LoRa settings intact.
+        request = admin_pb2.AdminMessage()
+        request.set_config.lora.CopyFrom(updated)
+        self.interface.localNode._sendAdmin(request, wantResponse=False)
+        return lora_config_view(updated), True
 
     @staticmethod
     def channel_name(channel):
@@ -228,6 +334,29 @@ class MeshtasticRadio:
         if (saved.role != updated.role or saved.settings.name != updated.settings.name
                 or saved.settings.psk != updated.settings.psk):
             raise RuntimeError("The channel returned by the radio did not match the requested change.")
+        return saved
+
+    def describe_library_slot(self, channel):
+        name = self.channel_name(channel)
+        editable = channel.index != 0 and channel.role in (channel_pb2.Channel.DISABLED, channel_pb2.Channel.SECONDARY)
+        settings = channel.settings.SerializeToString(deterministic=True) if name and channel.HasField("settings") else None
+        if name and settings is None:
+            editable = False
+        return {"name": name, "editable": editable}, settings
+
+    def read_library_slot(self, index):
+        local = self.interface.localNode
+        channel = self.read_channel(index)
+        local.channels[index] = channel
+        return self.describe_library_slot(channel)
+
+    def write_library_slot(self, index, name, settings):
+        previous = self.interface.localNode.channels[index]
+        role = channel_pb2.Channel.SECONDARY if name else channel_pb2.Channel.DISABLED
+        channel = channel_pb2.Channel(index=index, role=role)
+        if name:
+            channel.settings.ParseFromString(settings)
+        return self.describe_library_slot(self.write_verified_channel(previous, channel))
 
     def set_channel(self, channel_idx: int, channel_name: str, channel_secret: str):
         """Add a secondary channel and verify the saved name, role, and key."""

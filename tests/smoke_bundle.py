@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 from urllib.request import ProxyHandler, Request, build_opener
 
 PORT = 18801
@@ -63,6 +63,10 @@ def main(package):
         assert url.startswith(f"http://127.0.0.1:{PORT}/#token="), url
         token = unquote(url.split("#token=", 1)[1])
         assert get("/api/dashboard-state")[0] == 401, "The API answered without the access key."
+        library = "/api/channel-library?radio=" + quote("meshcore:ble:00:11:22:33:44:55", safe="")
+        assert get(library)[0] == 401, "The channel library answered without the access key."
+        status, body = get(library, token)
+        assert status == 200 and json.loads(body)["saved"] == [], body
         status, body = get("/api/updates/status")
         assert status == 200 and "install_hint" not in json.loads(body), body
         status, body = get("/api/updates/status", token)

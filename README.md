@@ -23,6 +23,9 @@ offline once extracted.
 `SHA256SUMS.txt` in each release lists the checksum of every download in
 the table.
 
+Once the dashboard is open, click **Help** in its header for setup and
+messaging instructions.
+
 ### Windows
 
 1. Extract the entire ZIP to a folder you can keep, such as
@@ -169,6 +172,47 @@ messages remain under **Removed channels**. If a slot later holds a different
 channel, for example after a change in another app, the earlier
 conversation also moves to **Removed channels** under its old name.
 
+For each MeshCore channel, open **Region scope** in **Messages** or
+**Operator Mode**, choose a scope, and click **Save scope**. **Radio default**
+uses the radio's setting. **Named region** uses the region name configured
+by your local mesh. **Unscoped** sends without a region filter and requires
+MeshCore companion firmware that supports overriding the radio's default.
+The dashboard remembers the choice separately for each channel on each
+radio. It applies to outgoing channel messages across your browsers.
+
+### Keep more channels than your radio can hold
+
+Open **Channels** and click **Read & import channels**. The slot list shows
+what your selected radio reported, including its capacity and which slots
+are empty. The scan adds restorable channels to **Saved channels** and
+reports how many were already present. The same channel name and shared
+key are saved once per radio. The primary slot stays protected.
+
+- **Save a new channel** adds a configuration to the library without using
+  a slot.
+- **Unload** frees a secondary slot and keeps its configuration and saved
+  messages. Reloading the same channel restores those messages to its
+  conversation.
+- Choose **Load** beside a saved channel and pick an empty slot or replace
+  a loaded secondary channel. A swap keeps the outgoing channel in the
+  library. Read the slots again after changing channels from another app.
+
+Each radio has its own library. The saved channel keys are stored in the
+dashboard database and its update backups, in the data folder listed under
+[Your saved data](#your-saved-data). Keep those files private.
+
+### Set the Meshtastic modem preset
+
+Select a Meshtastic radio and open **Settings**. The **Meshtastic LoRa
+settings** panel reads the radio's region, modem preset, and frequency
+slot. Pick the settings used by your local mesh. A frequency slot of
+`0` lets the radio choose the slot automatically. Frequency slots are
+separate from the messaging slots listed in **Channels**.
+
+Click **Save LoRa settings** and confirm the change. The dashboard reads
+the settings back from the radio and reports whether the change was
+verified. The same settings apply across that radio's messaging channels.
+
 ## Several radios
 
 Use **Add radio** for each device. **Operator Mode** gives each radio its own
@@ -180,8 +224,9 @@ for the same radio.
 
 ## Your saved data
 
-Profiles, message history, Operator Mode preferences, and the access key are
-shared by browsers on this computer and stored in:
+Profiles, message history, saved channels and their keys, Operator Mode
+preferences, and the access key are shared by browsers on this computer and
+stored in:
 
 | System | Folder |
 | --- | --- |
@@ -232,13 +277,32 @@ Bundled third-party components retain their respective licenses.
 
 ### Run from source and test
 
-With Python 3.14:
+With Python 3.14, in a virtual environment:
 
 ```sh
+python -m venv .venv
+. .venv/bin/activate    # Windows: .venv\Scripts\activate
 python -m pip install --require-hashes -r requirements.txt
 python -m unittest discover -s tests
-python bridge.py
 ```
+
+`python bridge.py` starts the dashboard with your usual data folder. To try a
+change without touching it, start a separate instance with its own data
+folder and port:
+
+```sh
+MESH_DASHBOARD_DATA="${TMPDIR:-/tmp}/mesh-dashboard-dev" MESH_DASHBOARD_PORT=8875 python bridge.py
+```
+
+In PowerShell, use a separate window, because `$env:` settings last until the
+window closes. Set `$env:MESH_DASHBOARD_DATA = Join-Path $env:TEMP 'mesh-dashboard-dev'`
+and `$env:MESH_DASHBOARD_PORT = '8875'`, then run `python bridge.py`.
+Open the `Dashboard:` address the bridge prints. It signs your browser in to
+that instance, where you can set up test radios. Press Ctrl+C to stop it, and
+close that PowerShell window when you're done.
+
+To check the syntax of every Python file without installing the
+dependencies, run `python -m compileall -q -l . tests`.
 
 `requirements.in` lists the direct dependencies. `requirements.txt` pins every
 dependency with hashes for all platforms. Regenerate it with the command at

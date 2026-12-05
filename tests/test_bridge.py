@@ -58,6 +58,9 @@ class HttpTest(unittest.TestCase):
         cls.server = bridge.DashboardServer(("127.0.0.1", 0), bridge.Handler)
         cls.server.RequestHandlerClass.log_message = lambda *args: None
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        if not bridge.loop.is_running():
+            # /api/action runs radio work on the bridge's event loop, as run_server() does.
+            threading.Thread(target=bridge.loop.run_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -158,6 +161,46 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(response.status, 403)
         response, _ = self.request("GET", "/api/health", headers={"Host": f"evil.example:{bridge.PORT}"})
         self.assertEqual(response.status, 403)
+
+    def test_channel_library_needs_the_key_and_a_local_origin(self):
+        path = "/api/channel-library?radio=meshtastic:usb:/dev/ttyACM0"
+        response, data = self.request("GET", path)
+        self.assertEqual(response.status, 401)
+        self.assertTrue(json.loads(data)["auth_required"])
+        self.assertNotIn(b"saved", data)
+        response, data = self.request("GET", path, headers={"X-Mesh-Token": TOKEN})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(data)["saved"], [])
+        self.assertEqual(response.getheader("X-Frame-Options"), "DENY")
+        response, _ = self.request("GET", path, headers={"X-Mesh-Token": TOKEN, "Origin": "http://evil.example"})
+        self.assertEqual(response.status, 403)
+
+    def test_radio_changes_need_confirmation_and_reads_do_not(self):
+        started = []
+
+        async def execute(key, action, args):
+            started.append(action)
+            return {"event": "ok"}
+
+        headers = {"Content-Type": "application/json", "X-Mesh-Token": TOKEN}
+        changes = [("set_lora_settings", "meshtastic:usb:/dev/ttyACM0"),
+                   ("load_library_channel", "meshcore:usb:COM4"),
+                   ("unload_library_channel", "meshtastic:ble:AA:BB:CC:DD:EE:FF"),
+                   ("send_chan_msg", "meshcore:usb:COM4"), ("get_msg", "meshtastic:usb:COM4"),
+                   ("scan_nodes", "meshcore:usb:COM4")]
+        reads = [("get_lora_settings", "meshtastic:usb:/dev/ttyACM0"), ("scan_channel_library", "meshcore:usb:COM4"),
+                 ("get_channel", "meshtastic:usb:COM4")]
+        with mock.patch.object(bridge, "execute", execute):
+            for action, radio in changes:
+                with self.subTest(action=action):
+                    response, data = self.request("POST", "/api/action", {"action": action, "radio": radio}, headers)
+                    self.assertEqual(response.status, 400)
+                    self.assertIn("Confirm", json.loads(data)["error"])
+            for action, radio in reads:
+                with self.subTest(action=action):
+                    response, _ = self.request("POST", "/api/action", {"action": action, "radio": radio}, headers)
+                    self.assertEqual(response.status, 200)
+        self.assertEqual(started, [action for action, _ in reads])
 
 
 class SameUserTest(unittest.TestCase):
@@ -272,6 +315,34 @@ class ExecuteTest(unittest.TestCase):
         with mock.patch.object(bridge, "execute_command", queued):
             result = asyncio.run(bridge.execute(key, "get_msg", {}))
         self.assertEqual(result["saved_message"]["text"], "retry")
+
+    def test_lora_reconnect_keeps_saving_messages_on_arrival(self):
+        key = ("meshtastic", "usb", "/dev/ttyACM0")
+
+        class Radio(bridge.MeshtasticRadio):
+            is_connected = True
+
+            def __init__(self, transport, address, on_message=None):
+                self.on_message, self.closed = on_message, False
+
+            def close(self):
+                self.closed = True
+
+            def just_connected_lora_settings(self):
+                return "settings"
+
+        old = Radio("usb", key[2])
+        bridge.radios[key] = old
+        try:
+            with mock.patch.object(bridge, "MeshtasticRadio", Radio):
+                device, settings = asyncio.run(bridge.reconnect_meshtastic_lora(key))
+        finally:
+            bridge.radios.pop(key, None)
+        self.assertTrue(old.closed)
+        self.assertIsNot(device, old)
+        self.assertEqual(settings, "settings")
+        saved = device.on_message({"event": "contact_message", "data": {"pubkey_prefix": "!0000abcd", "text": "after"}})
+        self.assertEqual(saved["saved_message"]["text"], "after")
 
 
 if __name__ == "__main__":
