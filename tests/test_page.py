@@ -45,6 +45,20 @@ class PageTest(unittest.TestCase):
         self.assertIsNotNone(poll, "refreshRadioStatuses() is missing")
         self.assertIn("!$('authPanel').hidden)return;", poll.group())
 
+    def test_page_confirms_the_new_writes_it_offers(self):
+        # The bridge refuses these writes without confirm, so a page that drops it breaks the feature.
+        for action in ("import_meshcore_contact", "send_advert"):
+            with self.subTest(action=action):
+                call = re.search(r"api\('/api/action',\{action:'" + action + r"'.*?\},id\)", PAGE)
+                self.assertIsNotNone(call)
+                self.assertIn("confirm:true", call.group())
+        # LoRa settings use the same request text, so look inside the device settings function only.
+        editor = re.search(r"(?ms)^async function runMeshtasticDeviceSettings\(.*?^\}", PAGE)
+        self.assertIsNotNone(editor, "runMeshtasticDeviceSettings() is missing")
+        choose = "const action=writing?'set_meshtastic_device_config':'get_meshtastic_device_config';"
+        self.assertIn(choose, editor.group())
+        self.assertIn("{action,args,confirm:writing,background}", editor.group())
+
 
 if __name__ == "__main__":
     unittest.main()

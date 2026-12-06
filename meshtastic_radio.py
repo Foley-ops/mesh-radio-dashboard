@@ -795,8 +795,10 @@ class MeshtasticRadio:
         metrics = node.get("deviceMetrics", {})
         if action == "send_appstart":
             lora = local.localConfig.lora
+            # Firmware newer than the installed library can report a region it doesn't name yet.
+            region = LORA_REGIONS.values_by_number.get(lora.region)
             return event("self_info", name=user.get("longName"), short_name=user.get("shortName"), node_id=user.get("id"),
-                         region=lora.DESCRIPTOR.fields_by_name["region"].enum_type.values_by_number[lora.region].name,
+                         region=region.name if region else str(lora.region),
                          tx_power=lora.tx_power, hop_limit=lora.hop_limit)
         if action == "send_device_query":
             return event("device_info", model=user.get("hwModel"), ver=getattr(iface.metadata, "firmware_version", None),

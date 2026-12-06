@@ -730,10 +730,13 @@ async def meshtastic_device_settings(key, action, args):
         raise RuntimeError(f"Could not read Meshtastic device settings. {exc}") from None
     if action == "get_meshtastic_device_config":
         return device.device_config_view(current)
+    previous = device.device_config_view(current)["settings"]
+    send_error = None
     try:
         changed = await asyncio.to_thread(device.write_device_settings, current, **args)
-    except RuntimeError:
+    except RuntimeError as exc:
         # A lost send reply is ambiguous. Read back the settings without resending the write.
+        send_error = exc
         changed = True
     if not changed:
         return device.device_config_view(current)
@@ -751,6 +754,9 @@ async def meshtastic_device_settings(key, action, args):
         if attempt == 0:
             await asyncio.sleep(0.4)
     if verified is not None:
+        if send_error and verified["settings"] == previous:
+            # The send failed and the radio kept its old settings, so say why rather than calling it a mismatch.
+            raise RuntimeError(f"{send_error} The radio still reports its previous settings.")
         return {**verified, "warning": "The radio reported different values after the save. The panel shows its last reported settings."}
     raise RuntimeError("Could not verify the device settings after saving. Reconnect and read them before retrying. Use USB if Bluetooth is unavailable.")
 
@@ -1236,9 +1242,10 @@ def timed_out(key, action):
     # This runs on the request's thread while the radio loop adds and removes connections, so look at a copy.
     if any(other[1:] == key[1:] for other in tuple(connecting)):
         # The connection goes on, and the next request uses the radio once it is ready.
-        if action == "set_lora_settings":
-            # A LoRa change restarts the radio, so the change may be saved although no answer came.
-            return "The radio is still connecting. In a minute, read its LoRa settings to check whether the change was saved."
+        # A LoRa or device settings change restarts the radio, so the change may be saved although no answer came.
+        saved = {"set_lora_settings": "LoRa", "set_meshtastic_device_config": "device"}.get(action)
+        if saved:
+            return f"The radio is still connecting. In a minute, read its {saved} settings to check whether the change was saved."
         return "The radio is still connecting. Try again in a minute."
     if connected(key):
         # The request may have waited its turn behind a long one, or the radio may have stopped answering.

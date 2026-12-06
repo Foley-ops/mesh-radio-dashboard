@@ -24,6 +24,9 @@ import bridge
 import meshtastic_radio
 from dashboard_store import DashboardStore
 from dashboard_updates import UpdateManager
+from meshcore.events import Event, EventType
+from meshtastic.protobuf import localonly_pb2
+from test_meshtastic import device_config, meshtastic_device
 
 HOST = f"127.0.0.1:{bridge.PORT}"
 TOKEN = "t" * 43
@@ -414,7 +417,7 @@ class SlowConnectTest(unittest.TestCase):
     def setUp(self):
         self.release = threading.Event()  # Set it to let the fake radio finish connecting.
         self.failure = None
-        self.started, self.opened = [], []
+        self.started, self.opened, self.roles_written = [], [], []
         test = self
 
         class SlowRadio:
@@ -442,6 +445,18 @@ class SlowConnectTest(unittest.TestCase):
 
             def read_lora_settings(self):
                 raise RuntimeError("The radio is restarting.")  # A LoRa change restarts the radio.
+
+            def read_device_settings(self):
+                if test.roles_written:
+                    raise RuntimeError("The radio is restarting.")  # A role change restarts the radio too.
+                return "current"
+
+            def device_config_view(self, config):
+                return {"revision": config, "settings": {"role": config}}
+
+            def write_device_settings(self, current, role, rebroadcast_mode, revision):
+                test.roles_written.append(role)
+                return True
 
         # Run the radio loop on its own thread, as run_server does. HttpTest may already run bridge.loop; this
         # test uses a loop of its own, so neither depends on the order the tests run in.
@@ -760,6 +775,21 @@ class SlowConnectTest(unittest.TestCase):
         self.assertEqual(self.request(), (200, {"event": "battery_info", "data": {"radio": 1}}))
         self.assertEqual(len(self.started), 2)
 
+    def test_device_settings_change_whose_reconnect_outlasts_its_request_says_to_check_it(self):
+        bridge.REQUEST_TIMEOUT = 5
+        self.release.set()
+        self.assertEqual(self.request()[0], 200)
+        # A role change restarts the radio too, and reconnecting takes longer than the request.
+        self.release.clear()
+        bridge.REQUEST_TIMEOUT = 0.5
+        settings = {"role": "ROUTER", "rebroadcast_mode": "ALL", "revision": "current"}
+        status, reply = self.request("set_meshtastic_device_config", args=settings)
+        self.assertEqual((status, self.roles_written), (504, ["ROUTER"]))
+        self.assertIn("still connecting", reply["error"])
+        self.assertIn("read its device settings to check whether the change was saved", reply["error"])
+        self.release.set()
+        self.wait_until(lambda: len(self.opened) == 2 and bridge.radios.get(self.KEY) is self.opened[1])
+
 
 class TransportWordingTest(unittest.TestCase):
     """Errors say what to check for how the radio is connected: a USB cable, or Bluetooth range."""
@@ -834,6 +864,121 @@ class TransportWordingTest(unittest.TestCase):
                 self.assertRaises(RuntimeError) as caught:
             asyncio.run(bridge.meshtastic_lora_settings(bridge.profile(radio), "get_lora_settings", {}))
         return str(caught.exception)
+
+
+class DeviceSettingsBridgeTest(unittest.TestCase):
+    """A device settings save is read back, and the reply says what the radio reports now."""
+
+    KEY = bridge.profile("meshtastic:usb:COM4")
+
+    def save(self, after, send_error=None):
+        """Change CLIENT/ALL to CLIENT_MUTE/LOCAL_ONLY on a radio that reports `after` once the save is sent."""
+        device, sent = meshtastic_device("2.7.15")
+        current = device_config()
+        reads = iter([current, after, after])
+        device.read_device_settings = lambda: next(reads)
+        if send_error is not None:
+            device.interface.localNode._sendAdmin = mock.Mock(side_effect=send_error)
+
+        async def connect(key, **options):
+            return device
+
+        args = {"role": "CLIENT_MUTE", "rebroadcast_mode": "LOCAL_ONLY",
+                "revision": device.device_config_view(current)["revision"]}
+        with mock.patch.object(bridge, "connect", connect):
+            return asyncio.run(bridge.meshtastic_device_settings(self.KEY, "set_meshtastic_device_config", args)), sent
+
+    def test_save_is_verified_by_reading_it_back(self):
+        result, sent = self.save(device_config("CLIENT_MUTE", "LOCAL_ONLY"))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(result["settings"], {"role": "CLIENT_MUTE", "rebroadcast_mode": "LOCAL_ONLY"})
+        self.assertNotIn("warning", result)
+
+    def test_radio_that_kept_other_values_is_reported(self):
+        result, _ = self.save(device_config())
+        self.assertEqual(result["settings"], {"role": "CLIENT", "rebroadcast_mode": "ALL"})
+        self.assertIn("reported different values", result["warning"])
+
+    def test_save_cut_off_before_the_radio_took_it_says_so(self):
+        # The radio still reports what it had, so the save never arrived. Say so, instead of calling it a mismatch.
+        with self.assertRaisesRegex(RuntimeError, "connection was interrupted.*still reports its previous settings"):
+            self.save(device_config(), send_error=OSError("Bluetooth link lost"))
+
+    def test_save_whose_reply_was_lost_is_verified_by_reading_it_back(self):
+        result, _ = self.save(device_config("CLIENT_MUTE", "LOCAL_ONLY"), send_error=OSError("Bluetooth link lost"))
+        self.assertEqual(result["settings"], {"role": "CLIENT_MUTE", "rebroadcast_mode": "LOCAL_ONLY"})
+        self.assertNotIn("warning", result)
+
+    def test_device_settings_are_refused_for_meshcore(self):
+        async def connect(key, **options):
+            raise AssertionError("A MeshCore radio was opened for Meshtastic device settings.")
+
+        with mock.patch.object(bridge, "connect", connect), self.assertRaisesRegex(ValueError, "Choose a Meshtastic radio"):
+            asyncio.run(bridge.meshtastic_device_settings(bridge.profile("meshcore:usb:COM4"),
+                                                          "set_meshtastic_device_config", {}))
+
+
+class SettingsReadTest(unittest.TestCase):
+    """The Settings view reads every listed radio in the background. It reads only radios that are connected."""
+
+    def test_settings_read_of_a_radio_that_is_not_connected_is_skipped_without_connecting(self):
+        async def connect(key, **options):
+            raise AssertionError("A settings read opened a connection")
+
+        absent, dropped = bridge.profile("meshcore:usb:COM4"), bridge.profile("meshtastic:usb:COM5")
+        with mock.patch.object(bridge, "connect", connect), \
+                mock.patch.object(bridge, "radios", {dropped: SimpleNamespace(is_connected=False)}):
+            for key in (absent, dropped):
+                with self.subTest(key=key):
+                    self.assertEqual(asyncio.run(bridge.read_radio_settings(key)), {"skipped": True})
+
+    def test_blank_and_non_finite_values_are_left_out_and_units_added(self):
+        section = bridge.settings_section("LoRa", ("Name", "  "), ("Missing", None), ("Bad", float("nan")),
+                                          ("Inf", float("inf")), ("Freq", 869.525, "MHz"), ("Off", False),
+                                          ("Zero", 0), ("List", [1]))
+        self.assertEqual(section["fields"], [{"label": "Freq", "value": "869.525 MHz"},
+                                             {"label": "Off", "value": False}, {"label": "Zero", "value": 0}])
+
+    def test_meshcore_settings_drop_empty_sections_and_refuse_a_missing_profile(self):
+        class Commands:
+            def __init__(self, profile):
+                self.profile = profile
+
+            async def send_appstart(self):
+                return self.profile
+
+            async def send_device_query(self):
+                return Event(EventType.ERROR, {})
+
+            async def get_autoadd_config(self):
+                return None
+
+            async def get_tuning(self):
+                return Event(EventType.ERROR, {})
+
+        device = SimpleNamespace(is_connected=True,
+                                 commands=Commands(Event(EventType.SELF_INFO, {"name": "Base", "radio_freq": 910.525})))
+        key = bridge.profile("meshcore:usb:COM4")
+        with mock.patch.object(bridge, "radios", {key: device}):
+            result = asyncio.run(bridge.read_radio_settings(key))
+            self.assertEqual([section["name"] for section in result["data"]["sections"]], ["Device", "LoRa"])
+            device.commands = Commands(Event(EventType.ERROR, {}))
+            with self.assertRaisesRegex(RuntimeError, "did not return its current settings"):
+                asyncio.run(bridge.read_radio_settings(key))
+
+    def test_meshtastic_settings_show_a_region_newer_than_the_library(self):
+        # Firmware newer than the installed library can use a region the library doesn't name yet.
+        config = localonly_pb2.LocalConfig()
+        config.lora.region = 250
+        config.lora.use_preset = True
+        device, _ = meshtastic_device("2.7.15")
+        device.interface.getMyNodeInfo = lambda: {"user": {"longName": "Hilltop", "shortName": "HT"}}
+        device.interface.localNode.localConfig = config
+        device.interface.localNode.channels = [None] * 8
+        device.read_lora_settings = lambda: config.lora
+        sections = {section["name"]: section["fields"] for section in bridge.meshtastic_settings_sections(device)}
+        self.assertIn({"label": "Node name", "value": "Hilltop"}, sections["Device"])
+        self.assertIn({"label": "Region", "value": "250"}, sections["LoRa"])
 
 
 class LibraryExitTest(unittest.TestCase):

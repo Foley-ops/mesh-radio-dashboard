@@ -14,6 +14,7 @@ from unittest import mock
 import support  # noqa: F401
 import meshtastic_radio
 from meshtastic import publishingThread
+from meshtastic.protobuf import config_pb2, localonly_pb2
 from meshtastic_radio import MeshtasticRadio, channel_key, received_hops
 from pubsub import pub
 
@@ -30,6 +31,24 @@ def radio(on_message=None):
         nodes={"!0000abcd": {"user": {"longName": "Hilltop"}}},
     )
     return device
+
+
+def meshtastic_device(firmware):
+    """A MeshtasticRadio on the given firmware that keeps the admin messages it sends instead of sending them."""
+    sent = []
+    device = MeshtasticRadio.__new__(MeshtasticRadio)
+    device.interface = SimpleNamespace(
+        metadata=SimpleNamespace(firmware_version=firmware),
+        localNode=SimpleNamespace(_sendAdmin=lambda request, wantResponse=False: sent.append(request)),
+    )
+    return device, sent
+
+
+def device_config(role="CLIENT", mode="ALL"):
+    config = config_pb2.Config.DeviceConfig()
+    config.role = config_pb2.Config.DeviceConfig.Role.Value(role)
+    config.rebroadcast_mode = config_pb2.Config.DeviceConfig.RebroadcastMode.Value(mode)
+    return config
 
 
 class ConfirmingLink:
@@ -1169,6 +1188,60 @@ class SetNameTest(unittest.TestCase):
         device.interface.getMyNodeInfo = lambda: {}
         self.assertEqual(device.run("set_name", name="  Hilltop  ")["event"], "command_ok")
         device.interface.localNode.setOwner.assert_called_once_with(long_name="Hilltop")
+
+
+class DeviceSettingsTest(unittest.TestCase):
+    """Role and rebroadcast choices follow the firmware, so the radio never gets one it rejects or rewrites."""
+
+    def test_roles_offered_follow_the_firmware(self):
+        cases = {"2.3.14": ({"ROUTER_CLIENT", "REPEATER"}, {"ROUTER_LATE", "CLIENT_BASE"}),
+                 "2.5.18": ({"REPEATER", "ROUTER_LATE"}, {"ROUTER_CLIENT", "CLIENT_BASE"}),
+                 "2.7.11": ({"ROUTER_LATE", "CLIENT_BASE"}, {"ROUTER_CLIENT", "REPEATER"})}
+        for firmware, (offered, withheld) in cases.items():
+            with self.subTest(firmware=firmware):
+                roles = set(meshtastic_device(firmware)[0].device_config_view(device_config())["options"]["roles"])
+                self.assertLessEqual(offered, roles)
+                self.assertFalse(withheld & roles)
+        modes = meshtastic_device("2.5.7")[0].device_config_view(device_config())["options"]["rebroadcast_modes"]
+        self.assertNotIn("CORE_PORTNUMS_ONLY", modes)
+
+    def test_save_is_refused_without_sending_when_the_rules_are_broken(self):
+        for role, mode, error in [("CLIENT", "ALL_SKIP_DECODING", "requires a different"),
+                                  ("CLIENT", "NONE", "requires a different"),
+                                  ("ROUTER", "ALL", "applies CORE_PORTNUMS_ONLY"),
+                                  ("REPEATER", "ALL", "available on this firmware")]:
+            with self.subTest(role=role, mode=mode):
+                device, sent = meshtastic_device("2.7.15")
+                current = device_config()
+                revision = device.device_config_view(current)["revision"]
+                with self.assertRaisesRegex(ValueError, error):
+                    device.write_device_settings(current, role, mode, revision)
+                self.assertEqual(sent, [])
+
+    def test_allowed_change_is_sent_once_with_the_other_device_settings_kept(self):
+        device, sent = meshtastic_device("2.7.15")
+        current = device_config()
+        current.button_gpio = 12
+        revision = device.device_config_view(current)["revision"]
+        self.assertTrue(device.write_device_settings(current, "ROUTER", "CORE_PORTNUMS_ONLY", revision))
+        self.assertEqual(len(sent), 1)
+        saved = sent[0].set_config.device
+        self.assertEqual((saved.role, saved.rebroadcast_mode, saved.button_gpio),
+                         (device_config("ROUTER", "CORE_PORTNUMS_ONLY").role,
+                          device_config("ROUTER", "CORE_PORTNUMS_ONLY").rebroadcast_mode, 12))
+
+
+class AppStartTest(unittest.TestCase):
+    def test_region_newer_than_the_library_is_reported_by_number(self):
+        # Firmware newer than the installed library can use a region the library doesn't name yet.
+        device = radio()
+        device.interface.getMyNodeInfo = lambda: {"user": {"longName": "Hilltop", "shortName": "HT"}}
+        config = localonly_pb2.LocalConfig()
+        device.interface.localNode = SimpleNamespace(localConfig=config)
+        config.lora.region = 250
+        self.assertEqual(device.run("send_appstart")["data"]["region"], "250")
+        config.lora.region = config_pb2.Config.LoRaConfig.RegionCode.Value("EU_868")
+        self.assertEqual(device.run("send_appstart")["data"]["region"], "EU_868")
 
 
 if __name__ == "__main__":

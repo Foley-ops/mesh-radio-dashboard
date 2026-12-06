@@ -103,6 +103,12 @@ class StoreTest(unittest.TestCase):
         self.store.backup(destination)
         self.assertEqual(DashboardStore(destination).snapshot()["profiles"], {RADIO: "Desk"})
 
+    def test_imported_contact_name_is_kept_for_the_inbox(self):
+        key = "ab" * 32
+        self.store.record_radio_result(RADIO, "import_meshcore_contact", {"contact": key},
+                                       {"event": "meshcore_contact", "data": {"public_key": key, "name": "Ann"}})
+        self.assertEqual(self.store.snapshot()["inboxes"][RADIO]["contacts"], {key: "Ann"})
+
 
 if __name__ == "__main__":
     unittest.main()
