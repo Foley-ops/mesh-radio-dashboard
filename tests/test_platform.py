@@ -120,6 +120,18 @@ class LauncherTest(unittest.TestCase):
                 dashboard_launcher.open_browser(8765)
                 self.assertEqual("#token=" in browser.call_args.args[0], signed)
 
+    def test_failed_browser_launch_prints_the_same_address(self):
+        for system, verified in (("linux", True), ("win32", False), ("win32", True)):
+            with self.subTest(system=system, verified=verified), \
+                    mock.patch.object(dashboard_launcher.sys, "platform", system), \
+                    mock.patch.object(dashboard_launcher, "dashboard_verified", return_value=verified), \
+                    mock.patch.object(dashboard_launcher.webbrowser, "open", return_value=False) as browser, \
+                    mock.patch("builtins.print") as printed:
+                dashboard_launcher.open_browser(8765)
+                url = browser.call_args.args[0]
+                self.assertEqual("#token=" in url, verified and system != "linux")
+                printed.assert_called_once_with(f"Open this address in your browser: {url}", flush=True)
+
     def test_key_is_escaped_in_the_address(self):
         with mock.patch.object(dashboard_launcher, "api_token", return_value="a+b&c#d/e=f"):
             self.assertEqual(dashboard_launcher.dashboard_url(8765),

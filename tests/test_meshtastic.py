@@ -1043,9 +1043,15 @@ class BluetoothSetupTest(unittest.TestCase):
         later = time.monotonic() + 2 * meshtastic_radio.BLE_SETUP_TIMEOUT
         with mock.patch.object(meshtastic_radio, "monotonic", lambda: later):  # Setup's deadline passed long ago.
             self.link.unread.append(text.SerializeToString())  # A text waits on the radio.
-            self.assertEqual(radio.run("send_chan_msg", msg="hello", chan=0)["event"], "command_ok")
+            sent = radio.run("send_chan_msg", msg="hello", chan=0)
+            self.assertEqual(sent["event"], "command_ok")
             received = radio.messages.get(timeout=5)  # The library reads from the radio after each write.
-        self.assertEqual(self.link.written[-1].packet.decoded.payload, b"hello")
+        # The SDK's initial heartbeat can be written after the text.
+        packets = [frame.packet for frame in self.link.written
+                   if frame.HasField("packet") and frame.packet.id == sent["data"]["packet_id"]]
+        self.assertEqual(len(packets), 1)
+        self.assertEqual(packets[0].decoded.portnum, portnums_pb2.TEXT_MESSAGE_APP)
+        self.assertEqual(packets[0].decoded.payload, b"hello")
         self.assertEqual(received["data"]["text"], "!0000abcd: still here")
         self.assertTrue(radio.is_connected)
         self.assertIsNone(radio.interface._setup_deadline,

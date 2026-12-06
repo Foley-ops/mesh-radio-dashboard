@@ -167,8 +167,9 @@ def open_browser(port):
     # Linux shows every account the browser's command line, so the key stays out of it there.
     # The page signs in by itself when the browser runs under this account.
     signed = not sys.platform.startswith("linux") and dashboard_verified(port)
-    if not webbrowser.open(dashboard_url(port, signed)):
-        print(f"Open this address in your browser: {dashboard_url(port)}", flush=True)
+    url = dashboard_url(port, signed)
+    if not webbrowser.open(url):
+        print(f"Open this address in your browser: {url}", flush=True)
 
 
 def open_when_ready(port, process):
