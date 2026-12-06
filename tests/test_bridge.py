@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import asyncio
+import gc
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -343,6 +346,451 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual(settings, "settings")
         saved = device.on_message({"event": "contact_message", "data": {"pubkey_prefix": "!0000abcd", "text": "after"}})
         self.assertEqual(saved["saved_message"]["text"], "after")
+
+
+class SlowConnectTest(unittest.TestCase):
+    """A connection can take longer than the request that started it, as with weak Bluetooth or a large node
+    list. The radio it opens must be kept for the next request or closed, never left connected and owned by nothing."""
+
+    RADIO = "meshtastic:ble:A59352A5-5136-A15A-2293-D8FD6529DB2F"
+    KEY = bridge.profile(RADIO)
+
+    def setUp(self):
+        self.release = threading.Event()  # Set it to let the fake radio finish connecting.
+        self.failure = None
+        self.started, self.opened = [], []
+        test = self
+
+        class SlowRadio:
+            def __init__(self, transport, address, on_message=None):
+                test.started.append(threading.current_thread())
+                if not test.release.wait(5):
+                    raise TimeoutError("The test never let the radio connect.")
+                if test.failure:
+                    raise test.failure
+                self.closed = False
+                test.opened.append(self)
+
+            @property
+            def is_connected(self):
+                return not self.closed
+
+            def close(self):
+                self.closed = True
+
+            def run(self, action, **args):
+                return {"event": "battery_info", "data": {"radio": test.opened.index(self)}}
+
+            def write_lora_settings(self, **settings):
+                return {"settings": settings}, True
+
+            def read_lora_settings(self):
+                raise RuntimeError("The radio is restarting.")  # A LoRa change restarts the radio.
+
+        # Run the radio loop on its own thread, as run_server does. HttpTest may already run bridge.loop; this
+        # test uses a loop of its own, so neither depends on the order the tests run in.
+        self.loop = asyncio.new_event_loop()
+        runner = threading.Thread(target=self.loop.run_forever, daemon=True)
+        runner.start()
+        # A failed connection is logged. Keep that out of the test output; tests that check it read self.log.
+        self.log = io.StringIO()
+        for name, value in (("loop", self.loop), ("MeshtasticRadio", SlowRadio), ("REQUEST_TIMEOUT", 0.2),
+                            ("dashboard", None), ("stopping", False)):
+            patcher = mock.patch.object(bridge, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch("sys.stderr", self.log)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for state in (bridge.radios, bridge.locks, bridge.connecting, bridge.unwanted, bridge.disconnecting):
+            state.clear()
+        self.addCleanup(self.stop_loop, runner)
+
+    def stop_loop(self, runner):
+        self.release.set()
+        self.wait_until(lambda: not bridge.connecting and not bridge.disconnecting)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        runner.join(2)
+        self.loop.close()
+        for state in (bridge.radios, bridge.locks, bridge.unwanted):
+            state.clear()
+
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 5
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail("Timed out waiting for the bridge")
+            time.sleep(0.01)
+
+    def request(self, action="get_bat", radio=None, args=None):
+        """Send an action the way the page does. The handler answers 504 and cancels the work after REQUEST_TIMEOUT."""
+        replies = []
+        handler = bridge.Handler.__new__(bridge.Handler)
+        handler.path = "/api/action"
+        handler.reply = lambda data, status=200: replies.append((status, data))
+        handler.apply_request({"action": action, "radio": radio or self.RADIO, "args": args or {}, "confirm": True})
+        return replies[0]
+
+    def test_fast_connection_answers_its_own_request(self):
+        bridge.REQUEST_TIMEOUT = 5
+        self.release.set()
+        self.assertEqual(self.request(), (200, {"event": "battery_info", "data": {"radio": 0}}))
+        self.assertIs(bridge.radios[self.KEY], self.opened[0])
+        self.assertEqual(bridge.connecting, {})
+
+    def test_radio_that_connects_after_its_request_timed_out_is_kept(self):
+        status, reply = self.request()
+        self.assertEqual(status, 504)
+        self.release.set()
+        self.wait_until(lambda: self.KEY in bridge.radios)
+        self.assertIn("still connecting", reply["error"])
+        self.assertEqual(self.request(), (200, {"event": "battery_info", "data": {"radio": 0}}))
+        self.assertEqual(len(self.started), 1, "The next request must use the radio that connected")
+
+    def test_retry_waits_for_the_connection_still_opening(self):
+        self.assertEqual(self.request()[0], 504)
+        self.assertEqual(self.request()[0], 504)
+        self.assertEqual(len(self.started), 1, "Connections to one radio must never overlap")
+        bridge.REQUEST_TIMEOUT = 5
+        threading.Timer(0.1, self.release.set).start()
+        self.assertEqual(self.request(), (200, {"event": "battery_info", "data": {"radio": 0}}))
+        self.assertEqual(len(self.started), 1)
+
+    def test_disconnect_answers_at_once_and_closes_the_radio_once_connected(self):
+        self.assertEqual(self.request()[0], 504)
+        # A retry waiting for the connection holds the radio's lock. Disconnect must not wait for it.
+        lock = bridge.locks[self.KEY[1:]]
+        asyncio.run_coroutine_threadsafe(lock.acquire(), self.loop).result(1)
+        self.addCleanup(self.loop.call_soon_threadsafe, lock.release)
+        bridge.REQUEST_TIMEOUT = 1
+        self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
+        self.release.set()
+        self.wait_until(lambda: self.opened and self.opened[0].closed)
+        self.wait_until(lambda: not bridge.connecting)
+        self.assertNotIn(self.KEY, bridge.radios)
+
+    def test_disconnect_on_the_other_firmware_closes_the_connection_opening_on_its_port(self):
+        # A port is one radio, whichever firmware profile is connecting to it, as "still connecting" already says.
+        self.assertEqual(self.request(radio="meshtastic:usb:/dev/ttyACM0")[0], 504)
+        lock = bridge.locks[("usb", "/dev/ttyACM0")]
+        asyncio.run_coroutine_threadsafe(lock.acquire(), self.loop).result(1)  # A request waiting for it.
+        self.addCleanup(self.loop.call_soon_threadsafe, lock.release)
+        bridge.REQUEST_TIMEOUT = 1
+        self.assertEqual(self.request("disconnect", radio="meshcore:usb:/dev/ttyACM0"), (200, {"connected": False}))
+        self.release.set()
+        self.wait_until(lambda: self.opened and self.opened[0].closed)
+        self.wait_until(lambda: not bridge.connecting)
+        self.assertEqual(bridge.radios, {})
+
+    def test_requests_waiting_when_disconnect_is_pressed_do_not_connect_the_radio_again(self):
+        self.assertEqual(self.request()[0], 504)
+        bridge.REQUEST_TIMEOUT = 5
+        replies = []
+        # Reads from another browser: one waits for the connection, the next for its turn.
+        waiting = [threading.Thread(target=lambda: replies.append(self.request())) for _ in range(2)]
+        for thread in waiting:
+            thread.start()
+        lock = bridge.locks[self.KEY[1:]]
+        self.wait_until(lambda: lock.locked() and len(lock._waiters or ()) == 1)
+        self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
+        self.release.set()
+        for thread in waiting:
+            thread.join(5)
+        self.assertEqual(replies, [(400, {"error": "The radio was disconnected before it finished connecting."})] * 2)
+        self.assertEqual(len(self.started), 1)
+        self.assertTrue(self.opened[0].closed)
+        self.wait_until(lambda: not bridge.connecting and not bridge.disconnecting)
+        self.assertNotIn(self.KEY, bridge.radios)
+        self.assertNotIn("Could not connect", self.log.getvalue(), "A radio that Disconnect closed is not a failure")
+
+    def test_request_sent_after_disconnect_connects_again(self):
+        self.assertEqual(self.request()[0], 504)
+        self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
+        bridge.REQUEST_TIMEOUT = 5
+        threading.Timer(0.1, self.release.set).start()
+        # It waits for the declined connection to close, then connects from scratch.
+        self.assertEqual(self.request(), (200, {"event": "battery_info", "data": {"radio": 1}}))
+        self.assertTrue(self.opened[0].closed)
+
+    def test_disconnect_while_the_old_radio_closes_starts_no_connection(self):
+        # Before it connects, an attempt closes the radio's old connection, which can take a while.
+        old_closed = threading.Event()
+
+        async def disconnect_slowly():
+            await asyncio.to_thread(old_closed.wait, 5)
+
+        bridge.radios[self.KEY] = SimpleNamespace(is_connected=False, disconnect=disconnect_slowly)
+        self.release.set()  # The new connection would open at once if it started.
+        self.assertEqual(self.request()[0], 504)
+        self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
+        old_closed.set()
+        self.wait_until(lambda: not bridge.connecting)
+        self.assertEqual(self.started, [], "A connection that Disconnect declined must not start")
+        self.assertNotIn(self.KEY, bridge.radios)
+
+    def test_disconnect_waiting_its_turn_closes_a_connection_started_meanwhile(self):
+        # With no connection opening yet, Disconnect waits for the radio's lock. A request queued ahead of it
+        # can start a connection in that time, and time out before it finishes.
+        lock = bridge.locks.setdefault(self.KEY[1:], asyncio.Lock())
+        asyncio.run_coroutine_threadsafe(lock.acquire(), self.loop).result(1)
+        replies = {}
+        bridge.REQUEST_TIMEOUT = 1
+        reading = threading.Thread(target=lambda: replies.update(read=self.request()))
+        reading.start()
+        self.wait_until(lambda: len(lock._waiters or ()) == 1)  # The read is queued for the lock.
+        bridge.REQUEST_TIMEOUT = 3  # Disconnect must outlast the read's 504.
+        disconnecting = threading.Thread(target=lambda: replies.update(disconnect=self.request("disconnect")))
+        disconnecting.start()
+        self.wait_until(lambda: len(lock._waiters or ()) == 2)  # Disconnect is queued behind it.
+        self.loop.call_soon_threadsafe(lock.release)
+        reading.join(5)
+        disconnecting.join(5)
+        self.assertEqual(replies["read"][0], 504)
+        self.assertEqual(replies["disconnect"], (200, {"connected": False}))
+        self.release.set()
+        self.wait_until(lambda: self.opened and self.opened[0].closed)
+        self.wait_until(lambda: not bridge.connecting)
+        self.assertNotIn(self.KEY, bridge.radios)
+
+    def test_disconnect_as_the_connection_finishes_closes_the_radio(self):
+        # A finished connection is forgotten a moment later. A Disconnect in between must still close the radio.
+        forget = bridge.forget
+        with mock.patch.object(bridge, "forget", lambda key: self.loop.call_later(0.5, forget, key)):
+            self.assertEqual(self.request()[0], 504)
+            self.release.set()
+            self.wait_until(lambda: self.KEY in bridge.radios)
+            bridge.REQUEST_TIMEOUT = 1
+            self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
+            self.assertTrue(self.opened[0].closed)
+        self.wait_until(lambda: not bridge.connecting)
+        self.assertNotIn(self.KEY, bridge.radios)
+
+    def test_exit_closes_a_radio_that_finishes_connecting_later(self):
+        self.assertEqual(self.request()[0], 504)
+        closing = asyncio.run_coroutine_threadsafe(bridge.disconnect_radios(), self.loop)
+        with self.assertRaises(TimeoutError):
+            closing.result(0.2)  # It waits for the connection, for as long as its caller allows.
+        closing.cancel()  # run_server stops waiting after a few seconds.
+        self.release.set()
+        self.wait_until(lambda: self.opened and self.opened[0].closed)
+        self.assertNotIn(self.KEY, bridge.radios)
+
+    def test_exit_with_requests_waiting_opens_no_radio(self):
+        self.assertEqual(self.request()[0], 504)
+        bridge.REQUEST_TIMEOUT = 5
+        replies = []
+        # Page reads: one waits for the connection, the next for its turn.
+        waiting = [threading.Thread(target=lambda: replies.append(self.request())) for _ in range(2)]
+        for thread in waiting:
+            thread.start()
+        lock = bridge.locks[self.KEY[1:]]
+        self.wait_until(lambda: lock.locked() and len(lock._waiters or ()) == 1)
+        closing = asyncio.run_coroutine_threadsafe(bridge.disconnect_radios(), self.loop)
+        self.release.set()
+        closing.result(2)
+        for thread in waiting:
+            thread.join(5)
+        self.assertEqual(len(self.started), 1, "Once exit has begun, no request may open the radio")
+        self.assertEqual(replies, [(400, {"error": "The dashboard is stopping."})] * 2)
+        self.assertEqual((bridge.connecting, bridge.radios), ({}, {}))
+
+    def test_connection_thread_cannot_delay_exit(self):
+        from concurrent.futures import thread as pool
+        self.assertEqual(self.request()[0], 504)
+        self.wait_until(lambda: self.started)
+        # Python joins these threads when it exits, even daemon ones, so a connection that never finished would hang it.
+        self.assertFalse([thread for thread in self.started if thread in pool._threads_queues])
+
+    def test_library_exit_while_connecting_is_reported(self):
+        class Exits:
+            def __init__(self, transport, address, on_message=None):
+                raise SystemExit(1)  # The Meshtastic library calls sys.exit() on some errors.
+
+        bridge.REQUEST_TIMEOUT = 5
+        with mock.patch.object(bridge, "MeshtasticRadio", Exits):
+            status, reply = self.request()
+        self.assertEqual(status, 400)
+        self.assertIn("stopped while connecting", reply["error"])
+        self.assertTrue(self.loop.is_running(), "sys.exit() in the library must not stop the radio loop")
+
+    def test_failed_connection_after_a_timeout_leaves_nothing_behind(self):
+        unhandled = []
+        self.loop.set_exception_handler(lambda loop, context: unhandled.append(context["message"]))
+        self.failure = RuntimeError("The radio refused the connection.")
+        self.assertEqual(self.request()[0], 504)
+        self.release.set()
+        self.wait_until(lambda: not bridge.connecting)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.05), self.loop).result(1)
+        gc.collect()
+        self.assertEqual(unhandled, [], "A failure nobody waited for must not be logged as unhandled")
+        logged = [line for line in self.log.getvalue().splitlines() if line.startswith("Could not connect")]
+        self.assertEqual(logged, [f"Could not connect to {self.RADIO}: The radio refused the connection."])
+        self.failure = None
+        bridge.REQUEST_TIMEOUT = 5
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(len(self.started), 2)
+
+    def test_retry_waiting_for_a_failed_connection_reports_why(self):
+        self.failure = RuntimeError("The Meshtastic radio connected over Bluetooth but didn't send its settings. "
+                                    "Restart it, then try again.")
+        self.assertEqual(self.request()[0], 504)
+        bridge.REQUEST_TIMEOUT = 5
+        threading.Timer(0.1, self.release.set).start()
+        self.assertEqual(self.request(), (400, {"error": str(self.failure)}))
+        self.assertEqual(len(self.started), 1, "A retry that waited for the connection must not start another")
+
+    def test_meshcore_connection_that_outlasts_its_request_is_kept(self):
+        radio = "meshcore:usb:/dev/ttyACM0"
+        opened = []
+
+        class Commands:
+            async def get_bat(self):
+                return {"level": 3900}
+
+        async def create_serial(address, default_timeout):
+            await asyncio.to_thread(self.release.wait, 5)  # A request that times out must not stop this partway.
+            opened.append(SimpleNamespace(is_connected=True, commands=Commands(),
+                                          set_keep_channel_secrets=lambda keep: None))
+            return opened[-1]
+
+        with mock.patch.object(bridge.MeshCore, "create_serial", create_serial):
+            self.assertEqual(self.request(radio=radio)[0], 504)
+            self.release.set()
+            self.wait_until(lambda: bridge.profile(radio) in bridge.radios)
+            self.assertEqual(self.request(radio=radio), (200, {"level": 3900}))
+        self.assertEqual(len(opened), 1)
+
+    def test_other_firmware_on_the_same_port_waits_for_the_connection(self):
+        seen = []
+
+        class Commands:
+            async def get_bat(self):
+                return {"level": 3900}
+
+        async def create_serial(address, default_timeout):
+            seen.append([radio.closed for radio in self.opened])
+            return SimpleNamespace(is_connected=True, commands=Commands(), set_keep_channel_secrets=lambda keep: None)
+
+        self.assertEqual(self.request(radio="meshtastic:usb:/dev/ttyACM0")[0], 504)
+        with mock.patch.object(bridge.MeshCore, "create_serial", create_serial):
+            # The port is still busy with the Meshtastic connection, whichever firmware the request is for.
+            status, reply = self.request(radio="meshcore:usb:/dev/ttyACM0")
+            self.assertEqual((status, reply["error"]), (504, "The radio is still connecting. Try again in a minute."))
+            bridge.REQUEST_TIMEOUT = 5
+            threading.Timer(0.1, self.release.set).start()
+            self.assertEqual(self.request(radio="meshcore:usb:/dev/ttyACM0"), (200, {"level": 3900}))
+        self.assertEqual(seen, [[True]], "MeshCore must open the port only after the Meshtastic radio closed")
+
+    def test_lora_change_whose_reconnect_outlasts_its_request_keeps_the_radio(self):
+        bridge.REQUEST_TIMEOUT = 5
+        self.release.set()
+        self.assertEqual(self.request()[0], 200)
+        # The radio restarts after a LoRa change, and reconnecting takes longer than the request.
+        self.release.clear()
+        bridge.REQUEST_TIMEOUT = 0.5
+        settings = {"region": 1, "preset": 0, "frequency_slot": 0, "clear_frequency_override": False, "revision": "r"}
+        status, reply = self.request("set_lora_settings", args=settings)
+        self.assertEqual(status, 504)
+        self.assertIn("still connecting", reply["error"])
+        self.assertIn("read its LoRa settings", reply["error"])
+        self.release.set()
+        self.wait_until(lambda: len(self.opened) == 2 and bridge.radios.get(self.KEY) is self.opened[1])
+        self.assertTrue(self.opened[0].closed)
+        bridge.REQUEST_TIMEOUT = 5
+        self.assertEqual(self.request(), (200, {"event": "battery_info", "data": {"radio": 1}}))
+        self.assertEqual(len(self.started), 2)
+
+
+class TransportWordingTest(unittest.TestCase):
+    """Errors say what to check for how the radio is connected: a USB cable, or Bluetooth range."""
+
+    def test_timeout_names_what_to_check_for_the_connection_type(self):
+        with mock.patch.dict(bridge.connecting, clear=True), mock.patch.dict(bridge.radios, clear=True):
+            usb = bridge.timed_out(("meshcore", "usb", "/dev/ttyACM0"), "get_bat")
+            ble = bridge.timed_out(("meshcore", "ble", "AA:BB:CC:DD:EE:FF"), "get_bat")
+        self.assertIn("/dev/ttyACM0", usb)
+        self.assertNotIn("Bluetooth", usb)
+        self.assertIn("Bluetooth", ble)
+
+    def test_timeout_on_a_connected_radio_says_it_may_be_busy(self):
+        # A request can wait its turn behind a long one, such as a channel library scan, and run out of time.
+        key = ("meshcore", "usb", "/dev/ttyACM0")
+        with mock.patch.dict(bridge.connecting, clear=True), \
+                mock.patch.dict(bridge.radios, {key: SimpleNamespace(is_connected=True)}, clear=True):
+            reply = bridge.timed_out(key, "get_bat")
+        self.assertIn("busy with another request", reply)
+        self.assertIn("/dev/ttyACM0", reply)
+
+    def test_timeout_reply_survives_a_connection_finishing_meanwhile(self):
+        # The reply is worded on the request's thread, while the radio loop adds and removes connections.
+        finished = ("meshcore", "ble", "AA:BB:CC:DD:EE:FF")
+
+        class Key(tuple):
+            def __getitem__(self, item):
+                bridge.connecting.pop(finished, None)  # The radio loop forgets a finished connection meanwhile.
+                return tuple.__getitem__(self, item)
+
+        opening = {Key(("meshtastic", "usb", "COM7")): None, finished: None}
+        with mock.patch.dict(bridge.connecting, opening, clear=True), mock.patch.dict(bridge.radios, clear=True):
+            reply = bridge.timed_out(("meshcore", "usb", "/dev/ttyACM0"), "get_bat")
+        self.assertIn("didn't answer in time", reply)
+
+    def test_radio_that_does_not_connect_names_what_to_check(self):
+        usb = self.open_fails("meshcore:usb:/dev/ttyACM0")
+        self.assertIn("/dev/ttyACM0", usb)
+        self.assertNotIn("Bluetooth", usb)
+        self.assertIn("Bluetooth pairing", self.open_fails("meshcore:ble:AA:BB:CC:DD:EE:FF"))
+
+    def open_fails(self, radio):
+        """Open a radio whose firmware doesn't answer, as when a Meshtastic radio is added as MeshCore."""
+        async def nothing(*args, **kwargs):
+            return None  # MeshCore gives up after its retries.
+
+        with mock.patch.object(bridge.MeshCore, "create_serial", nothing), \
+                mock.patch.object(bridge.MeshCore, "create_ble", nothing), \
+                mock.patch.object(bridge, "BleakClient", mock.Mock()), \
+                mock.patch.dict(bridge.radios, clear=True), mock.patch.object(bridge, "unwanted", set()), \
+                self.assertRaises(RuntimeError) as caught:
+            asyncio.run(bridge.open_radio(bridge.profile(radio)))
+        return str(caught.exception)
+
+    def test_failed_lora_read_names_what_to_check_for_the_connection_type(self):
+        usb = self.lora_read_fails("meshtastic:usb:/dev/ttyACM0")
+        self.assertIn("USB cable on /dev/ttyACM0", usb)
+        self.assertNotIn("Bluetooth", usb)
+        self.assertIn("Bluetooth", self.lora_read_fails("meshtastic:ble:AA:BB:CC:DD:EE:FF"))
+
+    def lora_read_fails(self, radio):
+        """Read LoRa settings from a radio that stopped answering and doesn't reconnect."""
+        device = SimpleNamespace(read_lora_settings=mock.Mock(side_effect=RuntimeError("No reply.")))
+
+        async def connect(key):
+            return device
+
+        async def reconnect(key):
+            raise RuntimeError("The radio did not connect.")
+
+        with mock.patch.object(bridge, "connect", connect), \
+                mock.patch.object(bridge, "reconnect_meshtastic_lora", reconnect), \
+                self.assertRaises(RuntimeError) as caught:
+            asyncio.run(bridge.meshtastic_lora_settings(bridge.profile(radio), "get_lora_settings", {}))
+        return str(caught.exception)
+
+
+class LibraryExitTest(unittest.TestCase):
+    def setUp(self):
+        bridge.locks.clear()
+
+    def test_library_exit_in_a_command_fails_only_that_request(self):
+        radio = bridge.MeshtasticRadio.__new__(bridge.MeshtasticRadio)
+        radio.run = mock.Mock(side_effect=SystemExit(1))  # The library calls sys.exit() on some bad values.
+
+        async def connected(key):
+            return radio
+
+        with mock.patch.object(bridge, "connect", connected), mock.patch.object(bridge, "dashboard", None), \
+                self.assertRaises(RuntimeError):
+            asyncio.run(bridge.execute(("meshtastic", "usb", "/dev/ttyACM0"), "get_bat", {}))
 
 
 if __name__ == "__main__":

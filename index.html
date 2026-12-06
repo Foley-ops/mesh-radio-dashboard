@@ -557,6 +557,12 @@ const addressExamples={
 $('radioAddress').placeholder=platformName==='macos'?'Device ID or /dev/cu.usbmodem101':addressExamples.ble+' or '+addressExamples.serial;
 const cards={send_appstart:'Node profile',send_device_query:'Firmware and hardware',get_bat:'Battery and storage',get_stats_radio:'Radio signal',get_stats_core:'System health',get_stats_packets:'Packet activity'};
 const pretty=s=>s.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+function randomId(){
+  // Browsers offer crypto.randomUUID only on https and localhost pages, and Docker can serve this page to other
+  // computers over plain http. getRandomValues works on any page. Its 32 hex characters match the server's IDs.
+  if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
+}
 const operatorModePreference='radio.dashboard.operatorMode';
 let commands=[], selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview',
   busy=false,autoOverview=true;
@@ -1485,7 +1491,7 @@ function rememberChannelSlot(index,name,history=inbox,archived=null){
   const previous=history.channels[index];
   if(previous&&previous!==name){
     // The slot now holds a different channel. Keep the old conversation apart from it.
-    const label=archived??{id:crypto.randomUUID(),name:previous};
+    const label=archived??{id:randomId(),name:previous};
     for(const message of history.messages){
       if(message.channel===index&&!message.removedChannel)message.removedChannel=label;
     }
@@ -2697,7 +2703,7 @@ $('removeChannel').onclick=()=>{
     if(result.event!=='command_ok'||result.data?.channel_idx!==slot||result.data.channel_name!==''){
       throw Error('The radio did not confirm the removal.');
     }
-    const archived=result.removed_channel??{id:crypto.randomUUID(),name};
+    const archived=result.removed_channel??{id:randomId(),name};
     for(const message of inbox.messages){
       if(message.channel===slot&&!message.removedChannel)message.removedChannel=archived;
     }
@@ -3285,7 +3291,7 @@ async function refreshSharedDashboard(){
 async function startDashboard(){
   let client=localStorage.getItem('radio.dashboard.browserId');
   if(!client){
-    client=crypto.randomUUID();
+    client=randomId();
     localStorage.setItem('radio.dashboard.browserId',client);
   }
   try{

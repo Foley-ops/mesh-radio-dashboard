@@ -28,6 +28,17 @@ class PageTest(unittest.TestCase):
             self.assertIn(f'<li data-os="{system}">', PAGE)
             self.assertIn(f"html:not([data-platform={system}]) [data-os={system}]", PAGE)
 
+    def test_ids_do_not_need_a_secure_page(self):
+        # Browsers offer crypto.randomUUID only on https and localhost pages. Docker can serve this page to other
+        # computers over plain http, where calling it would stop the page from starting.
+        helper = re.search(r"(?ms)^function randomId\(\)\{.*?^\}", PAGE)
+        self.assertIsNotNone(helper, "randomId() is missing")
+        self.assertIn("typeof crypto.randomUUID==='function'", helper.group())
+        self.assertIn("crypto.getRandomValues(new Uint8Array(16))", helper.group())
+        self.assertNotIn("randomUUID", PAGE.replace(helper.group(), ""))
+        self.assertIn("client=randomId();", PAGE)
+        self.assertEqual(PAGE.count("randomId()"), 4)  # The helper and its three uses.
+
 
 if __name__ == "__main__":
     unittest.main()

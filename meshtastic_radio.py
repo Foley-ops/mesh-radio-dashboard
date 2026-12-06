@@ -32,6 +32,7 @@ def bluetooth_interface():
         # Works around meshtastic/python issue #921, fixed upstream by PR #976 (merged 2026-11-20, not in
         # 2.7.11). Remove this class once the bundled meshtastic release includes that fix.
         _closed = False
+        _link_lost = False  # The radio dropped the link before close() started.
         _exit_handler = None  # Not set yet when setup fails after the radio connected.
 
         def __new__(cls, *args, **kwargs):
@@ -51,7 +52,9 @@ def bluetooth_interface():
                 get_running_loop()
             except RuntimeError:
                 return self._finish_close()
-            # The radio dropped the link by itself. Finish closing on another thread.
+            # The radio dropped the link by itself. Finish closing on another thread. Our own disconnect also
+            # lands here, but only after the goodbye was sent.
+            self._link_lost = True
             Thread(target=self._finish_close, name="BLEClose", daemon=True).start()
 
         def _finish_close(self):
@@ -62,7 +65,36 @@ def bluetooth_interface():
                     super().close()
                     self._closed = True
 
+        def _sendDisconnect(self):
+            # The goodbye can't reach a radio that already dropped the link. Writing it fails, and the library then
+            # logs a misleading hint about Linux user groups and pairing PINs.
+            if not self._link_lost:
+                super()._sendDisconnect()
+
     return DashboardBLEInterface
+
+
+def connection_problem(transport, address, error):
+    """Say in plain words why a Meshtastic radio didn't connect, or return None to keep the library's message."""
+    from bleak.exc import BleakDeviceNotFoundError
+    from meshtastic.mesh_interface import MeshInterface
+
+    if getattr(error, "kind", None) == "device_not_found" or isinstance(error, BleakDeviceNotFoundError):
+        return ("The Meshtastic radio isn't advertising over Bluetooth. Check that it's on and in range, "
+                "and disconnect any other app or phone using it.")
+    if isinstance(error, MeshInterface.MeshInterfaceError) and str(error).startswith("Timed out waiting for"):
+        # The port or link opened, but the radio's settings never arrived.
+        if transport == "ble":
+            return "The Meshtastic radio connected over Bluetooth but didn't send its settings. Restart it, then try again."
+        if "connection completion" in str(error):
+            return (f"No Meshtastic radio answered on {address}. Check that this is the Meshtastic radio's port and "
+                    "that the radio runs Meshtastic firmware. If it runs MeshCore, add it as a MeshCore radio.")
+        return (f"The Meshtastic radio on {address} didn't finish sending its settings. Unplug it and plug it back "
+                "in, then try again.")
+    if isinstance(error, TimeoutError) and transport == "ble":
+        # bleak gives up on a Bluetooth connection that doesn't complete, with no message of its own.
+        return "The Meshtastic radio didn't accept the Bluetooth connection. Check that it's on and in range, then try again."
+    return None
 
 
 def open_interface(interface_class, **options):
@@ -156,9 +188,9 @@ class MeshtasticRadio:
                 self.interface = open_interface(bluetooth_interface(), address=address, timeout=20)
         except Exception as error:
             pub.unsubscribe(self.receive, "meshtastic.receive.text")
-            if getattr(error, "kind", None) == "device_not_found":
-                raise RuntimeError("The Meshtastic radio isn't advertising over Bluetooth. Check that it's on "
-                                   "and in range, and disconnect any other app or phone using it.") from error
+            problem = connection_problem(transport, address, error)
+            if problem:
+                raise RuntimeError(problem) from error
             raise
 
     @property
@@ -442,7 +474,10 @@ class MeshtasticRadio:
                 packet = iface.sendText(args["msg"], channelIndex=index)
             return event("message_sent" if action == "send_msg" else "command_ok", packet_id=packet.id)
         if action == "set_name":
-            local.setOwner(long_name=args["name"])
+            name = args.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Enter a name for the radio.")  # The library would call sys.exit() instead.
+            local.setOwner(long_name=name.strip())
             return event("command_ok")
         if action == "reboot":
             local.reboot()

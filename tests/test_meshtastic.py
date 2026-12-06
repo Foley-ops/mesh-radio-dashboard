@@ -268,5 +268,118 @@ class BluetoothCloseTest(unittest.TestCase):
         self.assertTrue(self.finishes(made["client"]._eventThread.join), "The half-built link stayed open")
 
 
+class BluetoothGoodbyeTest(unittest.TestCase):
+    """Closing says goodbye to the radio, except when the radio already dropped the link."""
+
+    def connected(self):
+        from bleak.exc import BleakError
+        from meshtastic.ble_interface import BLEClient
+        interface_class = meshtastic_radio.bluetooth_interface()
+        interface = interface_class.__new__(interface_class)
+        client = BLEClient()  # Starts the library's real event loop thread, without a radio.
+        self.writes, self.link_up = [], True
+        test = self
+
+        class Link:
+            async def write_gatt_char(self, uuid, data, response=True):
+                if not test.link_up:
+                    # What bleak raises on macOS once the link is gone and its services are cleared.
+                    raise BleakError("Service Discovery has not been performed yet")
+                test.writes.append(bytes(data))
+
+            async def disconnect(self):
+                interface.close()  # bleak reports our own disconnect too.
+
+        client.bleak_client = Link()
+        interface.client, interface._want_receive, interface._receiveThread = client, False, None
+        interface.isConnected = threading.Event()
+        interface.heartbeatTimer, interface.noProto, interface.queue = None, False, {}
+        return interface, client
+
+    def wait_for_cleanup(self):
+        # Cleanup after a dropped link runs on a BLEClose thread, and the library's disconnect inside it starts another.
+        for _ in range(2):
+            for thread in [thread for thread in threading.enumerate() if thread.name == "BLEClose"]:
+                thread.join(5)
+
+    def test_disconnect_says_goodbye(self):
+        from meshtastic.protobuf import mesh_pb2
+        interface, _ = self.connected()
+        interface.close()
+        self.wait_for_cleanup()
+        self.assertEqual(self.writes, [mesh_pb2.ToRadio(disconnect=True).SerializeToString()])
+        self.assertIsNone(interface.client)
+
+    def test_dropped_link_closes_without_a_goodbye_or_an_error(self):
+        interface, client = self.connected()
+        self.link_up = False
+
+        async def radio_dropped():
+            interface.close()  # bleak's disconnect callback, on the client's own thread
+
+        with self.assertNoLogs("meshtastic", level="ERROR"):
+            client.async_run(radio_dropped()).result(5)
+            self.wait_for_cleanup()
+        self.assertEqual(self.writes, [])
+        self.assertIsNone(interface.client)
+
+
+class ConnectionProblemTest(unittest.TestCase):
+    """Timeouts while connecting say what to check instead of the library's own wording."""
+
+    def failure(self, transport, address, error):
+        with mock.patch.object(meshtastic_radio, "open_interface", side_effect=error), \
+                self.assertRaises(Exception) as caught:
+            MeshtasticRadio(transport, address)
+        return caught.exception
+
+    def test_port_without_a_meshtastic_radio_is_named(self):
+        from meshtastic.mesh_interface import MeshInterface
+        error = self.failure("usb", "/dev/cu.usbmodem1101",
+                             MeshInterface.MeshInterfaceError("Timed out waiting for connection completion"))
+        self.assertIsInstance(error, RuntimeError)
+        self.assertIn("No Meshtastic radio answered on /dev/cu.usbmodem1101", str(error))
+        self.assertIn("MeshCore", str(error))
+
+    def test_settings_that_stop_arriving_get_a_plain_message(self):
+        from meshtastic.mesh_interface import MeshInterface
+        for transport, address in (("usb", "COM4"), ("ble", "A59352A5-5136-A15A-2293-D8FD6529DB2F")):
+            with self.subTest(transport=transport):
+                error = self.failure(transport, address,
+                                     MeshInterface.MeshInterfaceError("Timed out waiting for interface config"))
+                self.assertIn("settings", str(error))
+                self.assertNotIn("Timed out", str(error))
+
+    def test_bluetooth_timeouts_get_plain_messages(self):
+        from bleak.exc import BleakDeviceNotFoundError
+        address = "A59352A5-5136-A15A-2293-D8FD6529DB2F"
+        cases = ((TimeoutError(), "didn't accept the Bluetooth connection"),
+                 (BleakDeviceNotFoundError(address, f"Device with address {address} was not found"), "isn't advertising"))
+        for raised, expected in cases:
+            with self.subTest(raised=type(raised).__name__):
+                self.assertIn(expected, str(self.failure("ble", address, raised)))
+
+    def test_other_errors_keep_the_library_message(self):
+        raised = OSError("[Errno 16] Resource busy: '/dev/cu.usbmodem1101'")
+        self.assertIs(self.failure("usb", "/dev/cu.usbmodem1101", raised), raised)
+
+
+class SetNameTest(unittest.TestCase):
+    def test_blank_name_is_refused_before_the_library_sees_it(self):
+        device = radio()
+        device.interface.localNode = mock.Mock()
+        device.interface.getMyNodeInfo = lambda: {}
+        with self.assertRaises(ValueError):
+            device.run("set_name", name="   ")
+        device.interface.localNode.setOwner.assert_not_called()
+
+    def test_name_is_sent_without_surrounding_spaces(self):
+        device = radio()
+        device.interface.localNode = mock.Mock()
+        device.interface.getMyNodeInfo = lambda: {}
+        self.assertEqual(device.run("set_name", name="  Hilltop  ")["event"], "command_ok")
+        device.interface.localNode.setOwner.assert_called_once_with(long_name="Hilltop")
+
+
 if __name__ == "__main__":
     unittest.main()
