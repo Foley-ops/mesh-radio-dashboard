@@ -2,3 +2,5 @@
 *.sh -text
 *.command -text
 *.cmd -text
+# Vendored libraries stay byte-identical to their releases; tests check their SHA-256.
+vendor/** -text

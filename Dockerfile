@@ -22,6 +22,7 @@ RUN pip install --no-cache-dir --require-hashes --only-binary :all: --no-deps -r
 COPY LICENSE README.md VERSION index.html bridge.py channel_library.py dashboard_launcher.py \
      dashboard_platform.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshcore_contacts.py \
      meshtastic_radio.py ./
+COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE ./vendor/leaflet/
 
 RUN groupadd --system --gid 10001 mesh \
     && useradd --system --uid 10001 --gid mesh --no-create-home --home-dir /data mesh \

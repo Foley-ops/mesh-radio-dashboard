@@ -69,6 +69,7 @@ COMMON_FILES = (
     "LICENSE", "README.md", "VERSION", "bridge.py", "build_release.py", "channel_library.py",
     "dashboard_launcher.py", "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py",
     "index.html", "meshcore_ble.py", "meshcore_contacts.py", "meshtastic_radio.py", "requirements.in", "requirements.txt",
+    "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "vendor/leaflet/LICENSE",
 )
 LAUNCHERS = {
     "windows-x64": ("Open Dashboard.cmd",),
@@ -230,6 +231,7 @@ def build(target, destination):
         bundle = workspace / PACKAGE_NAME
         bundle.mkdir(parents=True)
         for filename in COMMON_FILES + LAUNCHERS[target]:
+            (bundle / filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / filename, bundle / filename)
         if target == "windows-x64":
             add_windows_runtime(build_dir, bundle)
