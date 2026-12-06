@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from base64 import urlsafe_b64encode
 import asyncio
+import concurrent.futures
+import gc
+import io
 import sys
 import threading
 import time
@@ -27,6 +30,33 @@ def radio(on_message=None):
         nodes={"!0000abcd": {"user": {"longName": "Hilltop"}}},
     )
     return device
+
+
+class ConfirmingLink:
+    """Writes like bleak's macOS backend: it keeps one write per characteristic waiting for the radio's confirmation,
+    and a confirmation finishes whichever write waits on that characteristic then."""
+    is_connected = True
+
+    def __init__(self):
+        self.waiting, self.written = {}, []
+
+    async def write_gatt_char(self, uuid, data, response=True):
+        loop = asyncio.get_running_loop()
+        confirmed = self.waiting[uuid] = loop.create_future()
+        loop.call_later(0.1, self.confirm, uuid)  # The radio confirms shortly after.
+        try:
+            await confirmed
+            self.written.append(bytes(data))
+        finally:
+            del self.waiting[uuid]
+
+    def confirm(self, uuid):
+        confirmed = self.waiting.get(uuid)
+        if confirmed is not None:
+            confirmed.set_result(None)
+
+    async def disconnect(self):
+        self.is_connected = False
 
 
 def text_packet(**fields):
@@ -194,6 +224,21 @@ class BluetoothCloseTest(unittest.TestCase):
             meshtastic_radio.open_interface(Interface, lambda interface: None, address="x")
         self.assertEqual(closed, ["open"])
 
+    def test_half_built_interface_that_does_not_close_says_so(self):
+        class Interface:
+            def __init__(self, **options):
+                raise TimeoutError("Timed out waiting for the radio's settings")
+
+            def close(self):
+                raise TimeoutError("Meshtastic Bluetooth operation timed out.")  # The system still holds the link.
+
+        log = io.StringIO()
+        with mock.patch("sys.stderr", log), self.assertRaises(TimeoutError) as caught:
+            meshtastic_radio.open_interface(Interface, lambda interface: None, address="x")
+        self.assertIn("settings", str(caught.exception), "The request reports why setup failed")
+        self.assertEqual(log.getvalue(), "A Meshtastic radio did not finish disconnecting after a failed connection: "
+                                         "Meshtastic Bluetooth operation timed out.\n")
+
     def test_radio_not_advertising_gets_a_plain_message(self):
         error = Exception("No Meshtastic BLE peripheral found. Try --ble-scan to find it.")
         error.kind = "device_not_found"
@@ -278,10 +323,10 @@ class BluetoothGoodbyeTest(unittest.TestCase):
 
     def connected(self):
         from bleak.exc import BleakError
-        from meshtastic.ble_interface import BLEClient
         interface_class = meshtastic_radio.DashboardBLEInterface
         interface = interface_class.__new__(interface_class)
-        client = BLEClient()  # Starts the library's real event loop thread, without a radio.
+        # The client the dashboard connects with, whose writes wait their turn. Its event loop runs without a radio.
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
         self.writes, self.link_up = [], True
         test = self
 
@@ -318,6 +363,74 @@ class BluetoothGoodbyeTest(unittest.TestCase):
         self.wait_for_cleanup()
         self.assertEqual(self.writes, [mesh_pb2.ToRadio(disconnect=True).SerializeToString()])
         self.assertIsNone(interface.client)
+
+    def test_goodbye_waits_for_a_write_in_progress(self):
+        from meshtastic.ble_interface import TORADIO_UUID
+        from meshtastic.protobuf import mesh_pb2
+        interface, client = self.connected()
+        link = client.bleak_client = ConfirmingLink()
+        errors = []
+
+        def heartbeat():
+            try:
+                client.write_gatt_char(TORADIO_UUID, b"heartbeat", response=True)
+            except Exception as error:
+                errors.append(error)
+
+        writing = threading.Thread(target=heartbeat, daemon=True)
+        writing.start()
+        deadline = time.monotonic() + 5
+        while not link.waiting and time.monotonic() < deadline:
+            time.sleep(0.01)  # The heartbeat waits for the radio's confirmation.
+        interface.close()
+        writing.join(5)
+        self.assertEqual(errors, [], "The goodbye took the heartbeat's confirmation over")
+        self.assertEqual(link.written, [b"heartbeat", mesh_pb2.ToRadio(disconnect=True).SerializeToString()])
+
+    def closing_behind_a_heartbeat(self, confirmed_after):
+        """Close while a heartbeat waits confirmed_after seconds for the radio's confirmation. The radio never
+        confirms the goodbye. Return how long close() took."""
+        from meshtastic.ble_interface import TORADIO_UUID
+        interface, client = self.connected()
+        writing = threading.Event()
+
+        async def radio_confirms(uuid, data, response=True):
+            if data == b"heartbeat":
+                writing.set()
+                await asyncio.sleep(confirmed_after)
+            else:
+                await asyncio.sleep(3600)  # Out of range: the goodbye is never confirmed.
+
+        client.bleak_client.write_gatt_char = radio_confirms
+
+        def heartbeat():
+            try:
+                client.write_gatt_char(TORADIO_UUID, b"heartbeat", response=True)
+            except Exception:
+                pass  # Closing ends a heartbeat that is still waiting.
+
+        beating = threading.Thread(target=heartbeat, daemon=True)
+        beating.start()
+        self.assertTrue(writing.wait(5))
+        started = time.monotonic()
+        interface.close()
+        took = time.monotonic() - started
+        beating.join(5)
+        self.wait_for_cleanup()
+        self.assertIsNone(interface.client)
+        return took
+
+    def test_goodbye_behind_a_write_that_never_finishes_waits_only_the_cleanup_limit(self):
+        # Ctrl+C gives radios a few seconds to disconnect, less than a write's own limit.
+        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.3), \
+                mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 2):
+            took = self.closing_behind_a_heartbeat(confirmed_after=3600)
+        self.assertLess(took, 1.5, "The goodbye waited as long as a request may")
+
+    def test_goodbye_that_waited_its_turn_gets_only_the_rest_of_its_limit(self):
+        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 1):
+            took = self.closing_behind_a_heartbeat(confirmed_after=0.9)
+        self.assertLess(took, 1.5, "The goodbye got its whole time limit again after waiting its turn")
 
     def test_dropped_link_closes_without_a_goodbye_or_an_error(self):
         interface, client = self.connected()
@@ -419,9 +532,11 @@ class BluetoothConnectTest(unittest.TestCase):
         client = meshtastic_radio.DashboardBLEClient(setup_deadline=time.monotonic() + 1)
         self.addCleanup(client.close)
         client.bleak_client = bleak
-        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2), self.assertRaises(TimeoutError):
+        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2), self.assertRaises(TimeoutError) as caught:
             client.connect()
         self.assertEqual(calls, ["connect", "withdraw the request"], "bleak's own time limit must end the connect")
+        self.assertIn("didn't accept the Bluetooth connection",
+                      meshtastic_radio.connection_problem("ble", self.ADDRESS, caught.exception))
 
     def test_setup_deadline_lets_bleak_withdraw_its_connection_request(self):
         calls = []
@@ -431,6 +546,24 @@ class BluetoothConnectTest(unittest.TestCase):
 
             async def connect(self, timeout=30, **options):  # 30 s is bleak's default.
                 calls.append("connect")
+                try:
+                    async with asyncio.timeout(timeout):
+                        await asyncio.sleep(3600)  # The radio never answers.
+                except TimeoutError:
+                    calls.append("withdraw the request")
+                    raise
+
+        self.assert_setup_deadline_withdraws_the_request(Bleak(), calls)
+
+    def test_setup_deadline_leaves_bleak_time_to_scan_then_connect(self):
+        calls = []
+
+        class Bleak:
+            """Spends its time limit twice, as bleak on macOS does: on its scan for the address, then connecting."""
+
+            async def connect(self, timeout=30, **options):
+                calls.append("connect")
+                await asyncio.sleep(timeout * 0.9)  # The scan finds the radio late.
                 try:
                     async with asyncio.timeout(timeout):
                         await asyncio.sleep(3600)  # The radio never answers.
@@ -476,6 +609,16 @@ class BluetoothTimeLimitTest(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             client.async_await(asyncio.sleep(30), timeout=0.2)
         self.assertLess(time.monotonic() - started, 2)
+
+    def test_scan_after_connecting_is_not_cut_short(self):
+        async def scan(timeout=5.0, **options):
+            await asyncio.sleep(timeout + 0.1)  # Like bleak: the whole timeout, then the scanner stops.
+            return {}
+
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=time.monotonic() + 30)
+        self.addCleanup(client.close)
+        with mock.patch.object(meshtastic_radio.BleakScanner, "discover", scan):
+            self.assertEqual(client.discover(timeout=0.3), {})
 
     def test_reader_never_waits_forever_on_a_stopped_loop(self):
         # Closing right as setup finishes can stop the client's loop while the receive thread waits for a read there.
@@ -672,6 +815,243 @@ class BluetoothTimeLimitTest(unittest.TestCase):
         self.assertIn("Bluetooth range", str(caught.exception))
 
 
+class BluetoothWriteTest(unittest.TestCase):
+    """The library writes from more than one thread: requests, its heartbeat and the goodbye."""
+
+    @staticmethod
+    def wait_until(condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    def test_writes_from_two_threads_both_finish(self):
+        from meshtastic.ble_interface import TORADIO_UUID
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        self.addCleanup(client.close)
+        link = client.bleak_client = ConfirmingLink()
+        errors = []
+
+        def write(data):
+            try:
+                client.write_gatt_char(TORADIO_UUID, data, response=True)
+            except Exception as error:
+                errors.append(repr(error))  # Not the error itself: its traceback would keep the failed write alive.
+
+        with mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 1), self.assertNoLogs("asyncio", level="ERROR"):
+            first = threading.Thread(target=write, args=(b"first",), daemon=True)
+            first.start()
+            self.wait_until(lambda: link.waiting)  # The first write waits for the radio's confirmation.
+            second = threading.Thread(target=write, args=(b"second",), daemon=True)
+            second.start()
+            first.join(5)
+            second.join(5)
+            client.close()
+            gc.collect()  # A write whose error nobody read logs "Task exception was never retrieved" once collected.
+        self.assertEqual(errors, [])
+        self.assertEqual(link.written, [b"first", b"second"])
+
+    def test_write_that_waits_its_turn_too_long_gets_a_plain_message(self):
+        from meshtastic.ble_interface import TORADIO_UUID
+        from meshtastic.protobuf import mesh_pb2
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        client = interface.client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        self.addCleanup(client.close)
+        written = []
+
+        class Link:
+            async def write_gatt_char(self, uuid, data, response=True):
+                written.append(bytes(data))
+                await asyncio.sleep(1)  # The radio is slow to confirm.
+
+        client.bleak_client = Link()
+        first = threading.Thread(target=client.write_gatt_char, args=(TORADIO_UUID, b"first"),
+                                 kwargs={"response": True, "timeout": 5}, daemon=True)
+        first.start()
+        self.wait_until(lambda: written)
+        with mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 0.2), \
+                self.assertRaises(interface.BLEError) as caught:
+            started = time.monotonic()
+            interface._sendToRadioImpl(mesh_pb2.ToRadio(disconnect=True))
+        waited = time.monotonic() - started
+        first.join(5)
+        self.assertEqual(written, [b"first"], "A write started while another waits for the radio's confirmation")
+        self.assertLess(waited, 0.8, "A write waits for its turn only as long as its own time limit")
+        self.assertIsInstance(caught.exception.__cause__, TimeoutError)
+        self.assertEqual(str(caught.exception), meshtastic_radio.write_problem(TimeoutError()))
+
+    def test_refused_write_suggests_pairing_where_the_system_must_pair_first(self):
+        from bleak.exc import BleakError
+        refused = BleakError("Could not write value to characteristic: Protocol Error 0x05: Insufficient Authentication")
+        for platform, hint in (("linux", "pair the radio in the system's Bluetooth settings first"),
+                               ("win32", "pair the radio in Windows Bluetooth settings first"), ("darwin", None)):
+            with self.subTest(platform=platform), mock.patch.object(meshtastic_radio.sys, "platform", platform):
+                problem = meshtastic_radio.write_problem(refused)
+                if hint:
+                    self.assertIn(hint, problem)
+                else:
+                    self.assertNotIn("pair", problem)
+
+
+class BluetoothSetupTest(unittest.TestCase):
+    """The library's own Bluetooth setup, from its scan to the radio's settings, against a fake bleak link."""
+
+    ADDRESS = "A59352A5-5136-A15A-2293-D8FD6529DB2F"
+
+    def setUp(self):
+        from bleak.backends.device import BLEDevice
+        from meshtastic.protobuf import mesh_pb2
+        test = self
+        self.link = None
+        self.scan_after_connecting = self.subscribe = self.no_wait
+        self.on_write = lambda link: None
+        self.answer = lambda request: []  # What the radio sends back for each write. Its settings never come.
+
+        class Link:
+            """Stands in for bleak's BleakClient, without Bluetooth."""
+
+            def __init__(self, address, disconnected_callback=None, **options):
+                self.report_drop, self.is_connected, self.loop = disconnected_callback, False, None
+                self.services = SimpleNamespace(get_characteristic=lambda uuid: object())
+                self.unread, self.written = [], []  # What the radio has for the dashboard, and what it was sent.
+                test.link = self
+
+            async def connect(self, **options):
+                self.loop = asyncio.get_running_loop()
+                self.is_connected = True
+
+            async def start_notify(self, *args, **kwargs):
+                await test.subscribe()
+
+            async def write_gatt_char(self, uuid, data, response=True):
+                test.on_write(self)
+                request = mesh_pb2.ToRadio.FromString(bytes(data))
+                self.written.append(request)
+                self.unread += test.answer(request)
+
+            async def read_gatt_char(self, uuid):
+                return self.unread.pop(0) if self.unread else b""
+
+            async def disconnect(self):
+                self.is_connected = False
+
+            def drop(self):
+                """The radio drops the link. bleak's macOS backend reports it from the system's thread, on the
+                client's loop."""
+                def dropped():
+                    self.is_connected = False
+                    self.report_drop(self)
+
+                self.loop.call_soon_threadsafe(dropped)
+
+        async def discover(**options):
+            return await test.scan_after_connecting(**options)
+
+        found = BLEDevice(self.ADDRESS, "Meshtastic_1234", details=object())
+        for patcher in (mock.patch("meshtastic.ble_interface.BLEInterface.scan", return_value=[found]),
+                        mock.patch("meshtastic.ble_interface.BleakClient", Link),
+                        mock.patch.object(meshtastic_radio.BleakScanner, "discover", discover)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    async def no_wait(*args, **kwargs):
+        return {}
+
+    @staticmethod
+    def settings(request):
+        """What a Meshtastic radio sends when the library asks for its settings."""
+        from meshtastic.protobuf import channel_pb2, config_pb2, mesh_pb2
+        if request.WhichOneof("payload_variant") != "want_config_id":
+            return []
+        frames = (mesh_pb2.FromRadio(my_info=mesh_pb2.MyNodeInfo(my_node_num=LOCAL)),
+                  mesh_pb2.FromRadio(node_info=mesh_pb2.NodeInfo(num=LOCAL, user=mesh_pb2.User(id="!00001234"))),
+                  mesh_pb2.FromRadio(config=config_pb2.Config(lora=config_pb2.Config.LoRaConfig(region=1))),
+                  mesh_pb2.FromRadio(channel=channel_pb2.Channel(index=0, role=channel_pb2.Channel.Role.PRIMARY)),
+                  mesh_pb2.FromRadio(config_complete_id=request.want_config_id))
+        return [frame.SerializeToString() for frame in frames]
+
+    def connect(self):
+        """Connect as the dashboard does. Return the error setup ended with, and how long setup took."""
+        started = time.monotonic()
+        with self.assertRaises(Exception) as caught:
+            MeshtasticRadio("ble", self.ADDRESS)
+        took = time.monotonic() - started
+        for thread in [t for t in threading.enumerate() if t.name == "BLEClose"]:
+            thread.join(5)  # Cleanup after a dropped link.
+        return caught.exception, took
+
+    def test_link_dropped_during_the_scan_after_connecting_says_so(self):
+        # On macOS a drop mostly reaches setup here: close() stops the client's loop and cancels the scan.
+        async def scan(timeout=5.0, **options):
+            threading.Timer(0.1, self.link.drop).start()
+            await asyncio.sleep(timeout)
+            return {}
+
+        self.scan_after_connecting = scan
+        error, took = self.connect()
+        self.assertNotIsInstance(error, concurrent.futures.CancelledError, "The dashboard takes it for its own")
+        self.assertEqual(str(error), meshtastic_radio.BLE_SETUP_DROPPED)
+        self.assertLess(took, 4)
+
+    def test_link_dropped_while_waiting_for_the_settings_ends_setup_at_once(self):
+        def drop_after_the_settings_request(link):
+            threading.Timer(0.1, link.drop).start()
+
+        self.on_write = drop_after_the_settings_request
+        with mock.patch.object(meshtastic_radio, "BLE_SETUP_TIMEOUT", 5):
+            error, took = self.connect()
+        self.assertEqual(str(error), meshtastic_radio.BLE_SETUP_DROPPED)
+        self.assertLess(took, 2, "Setup waited out its deadline after the link dropped")
+
+    def test_step_that_stalls_after_connecting_is_not_called_a_refused_connection(self):
+        async def never_confirms():
+            await asyncio.sleep(3600)
+
+        self.subscribe = never_confirms
+        with mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 0.3):
+            error, _ = self.connect()
+        self.assertTrue(self.link.loop is not None, "The radio accepted the link")
+        self.assertIn("connected over Bluetooth but stopped answering during setup", str(error))
+
+    def test_radio_that_finished_setup_keeps_working_after_the_setup_deadline(self):
+        from meshtastic.protobuf import mesh_pb2, portnums_pb2
+        self.answer = self.settings
+        radio = MeshtasticRadio("ble", self.ADDRESS)
+        self.addCleanup(radio.close)
+        text = mesh_pb2.FromRadio(packet=mesh_pb2.MeshPacket(
+            **{"from": 0xABCD}, to=0xFFFFFFFF, id=7,
+            decoded=mesh_pb2.Data(portnum=portnums_pb2.TEXT_MESSAGE_APP, payload=b"still here")))
+        later = time.monotonic() + 2 * meshtastic_radio.BLE_SETUP_TIMEOUT
+        with mock.patch.object(meshtastic_radio, "monotonic", lambda: later):  # Setup's deadline passed long ago.
+            self.link.unread.append(text.SerializeToString())  # A text waits on the radio.
+            self.assertEqual(radio.run("send_chan_msg", msg="hello", chan=0)["event"], "command_ok")
+            received = radio.messages.get(timeout=5)  # The library reads from the radio after each write.
+        self.assertEqual(self.link.written[-1].packet.decoded.payload, b"hello")
+        self.assertEqual(received["data"]["text"], "!0000abcd: still here")
+        self.assertTrue(radio.is_connected)
+        self.assertIsNone(radio.interface._setup_deadline,
+                          "The library's own waits, such as before a send, would still end with the setup deadline")
+
+    def test_settings_that_never_arrive_end_with_the_setup_deadline(self):
+        # The library waits 60 s for them, so the request would time out first and not say why.
+        with mock.patch.object(meshtastic_radio, "BLE_SETUP_TIMEOUT", 1), \
+                mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2):
+            error, took = self.connect()
+        self.assertIn("connected over Bluetooth but didn't send its settings", str(error))
+        self.assertLess(took, 3, "Setup outlasted its deadline")
+
+    def test_step_that_stalls_after_connecting_ends_with_the_setup_deadline(self):
+        async def never_confirms():
+            await asyncio.sleep(3600)
+
+        self.subscribe = never_confirms
+        with mock.patch.object(meshtastic_radio, "BLE_SETUP_TIMEOUT", 1), \
+                mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2):
+            error, took = self.connect()
+        self.assertIn("stopped answering during setup", str(error))
+        self.assertLess(took, 3, "The step had its own time limit, past the setup deadline")
+
+
 class SetupTextsTest(unittest.TestCase):
     """Texts the library hands over while the radio connects or closes are saved too."""
 
@@ -761,7 +1141,9 @@ class ConnectionProblemTest(unittest.TestCase):
     def test_bluetooth_timeouts_get_plain_messages(self):
         from bleak.exc import BleakDeviceNotFoundError
         address = "A59352A5-5136-A15A-2293-D8FD6529DB2F"
-        cases = ((TimeoutError(), "didn't accept the Bluetooth connection"),
+        cases = ((meshtastic_radio.ConnectTimeout(), "didn't accept the Bluetooth connection"),
+                 # A step after the radio accepted the link ran out of time.
+                 (TimeoutError(), "connected over Bluetooth but stopped answering during setup"),
                  (BleakDeviceNotFoundError(address, f"Device with address {address} was not found"), "isn't advertising"))
         for raised, expected in cases:
             with self.subTest(raised=type(raised).__name__):

@@ -3,6 +3,7 @@
 from asyncio import all_tasks, current_task, get_running_loop, wait, wait_for
 from base64 import b64decode
 from binascii import Error as Base64Error
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from hashlib import sha256
 import logging
@@ -30,10 +31,16 @@ LOGGER = logging.getLogger(__name__)
 BLE_SETUP_TIMEOUT = 50
 BLE_IO_TIMEOUT = 8
 BLE_CLEANUP_TIMEOUT = 3
+BLE_SETUP_DROPPED = ("The Meshtastic radio dropped the Bluetooth link during setup. Check that it's in range and that "
+                     "no other app or phone is using it, then try again.")
 
 
 def event(event_type, **data):
     return {"event": event_type, "data": data}
+
+
+class ConnectTimeout(TimeoutError):
+    """The Bluetooth connection itself ran out of time, as opposed to a setup step after the radio accepted it."""
 
 
 def connection_problem(transport, address, error):
@@ -53,9 +60,13 @@ def connection_problem(transport, address, error):
                     "that the radio runs Meshtastic firmware. If it runs MeshCore, add it as a MeshCore radio.")
         return (f"The Meshtastic radio on {address} didn't finish sending its settings. Unplug it and plug it back "
                 "in, then try again.")
-    if isinstance(error, TimeoutError) and transport == "ble":
+    if isinstance(error, ConnectTimeout):
         # bleak gives up on a Bluetooth connection that doesn't complete, with no message of its own.
         return "The Meshtastic radio didn't accept the Bluetooth connection. Check that it's on and in range, then try again."
+    if isinstance(error, TimeoutError) and transport == "ble":
+        # The radio accepted the link, then a later step, such as subscribing to its messages, ran out of time.
+        return ("The Meshtastic radio connected over Bluetooth but stopped answering during setup. Check that it's in "
+                "range, or restart it, then try again.")
     return None
 
 
@@ -65,9 +76,11 @@ def write_problem(cause):
     if isinstance(cause, TimeoutError):
         return "The radio didn't confirm the Bluetooth write. Check that it's on and in Bluetooth range, then try again."
     problem = "Could not write to the radio over Bluetooth. Check that it's on and in Bluetooth range, then try again."
+    # BlueZ and Windows refuse writes to a radio that asks for a PIN until the system has paired with it.
     if sys.platform.startswith("linux"):
-        # BlueZ refuses writes to a radio that asks for a PIN until the system has paired with it.
         problem += " If it keeps failing, pair the radio in the system's Bluetooth settings first."
+    elif sys.platform == "win32":
+        problem += " If it keeps failing, pair the radio in Windows Bluetooth settings first."
     return problem
 
 
@@ -81,8 +94,11 @@ def open_interface(interface_class, attach, **options):
     except BaseException:
         try:
             interface.close()
-        except Exception:
-            pass
+        except Exception as error:
+            # Say so, as closing a connected radio does: the radio may still hold the link until the system drops it.
+            reason = str(error) or type(error).__name__
+            print(f"A Meshtastic radio did not finish disconnecting after a failed connection: {reason}",
+                  file=sys.stderr, flush=True)
         raise
     return interface
 
@@ -154,6 +170,7 @@ class DashboardBLEClient(BLEClient):
 
     def __init__(self, *args, setup_deadline, **kwargs):
         self.setup_deadline = setup_deadline
+        self._writing = Lock()
         try:
             super().__init__(*args, **kwargs)
         except Exception:
@@ -168,9 +185,26 @@ class DashboardBLEClient(BLEClient):
         left = BLE_SETUP_TIMEOUT if self.setup_deadline is None else self.setup_deadline - monotonic()
         limit = (left - BLE_CLEANUP_TIMEOUT) / 2
         if limit <= 0:
-            raise TimeoutError("Timed out setting up Meshtastic Bluetooth.")
-        # Wait a little longer than bleak, so its own time limit always ends the connection request first.
-        return self._wait(self.bleak_client.connect(timeout=limit, **kwargs), left + BLE_CLEANUP_TIMEOUT)
+            raise ConnectTimeout("Timed out setting up Meshtastic Bluetooth.")
+        try:
+            # Wait a little longer than bleak, so its own time limit always ends the connection request first.
+            return self._wait(self.bleak_client.connect(timeout=limit, **kwargs), left + BLE_CLEANUP_TIMEOUT)
+        except TimeoutError:
+            raise ConnectTimeout("The Meshtastic radio didn't accept the Bluetooth connection.") from None
+
+    def write_gatt_char(self, *args, timeout=None, **kwargs):
+        # bleak's macOS backend tracks one unconfirmed write per characteristic: a write started while another waits
+        # for the radio's confirmation takes that confirmation over, and the first never finishes. BlueZ refuses the
+        # second write instead. The library writes from more than one thread, so write one at a time.
+        timeout = BLE_IO_TIMEOUT if timeout is None else timeout
+        started = monotonic()
+        if not self._writing.acquire(timeout=max(0, timeout)):
+            raise TimeoutError("Meshtastic Bluetooth operation timed out.")
+        try:
+            return self.async_await(self.bleak_client.write_gatt_char(*args, **kwargs),
+                                    timeout=timeout - (monotonic() - started))
+        finally:
+            self._writing.release()
 
     def discover(self, timeout=5.0, **kwargs):
         # A scan always lasts its whole timeout.
@@ -210,6 +244,10 @@ class DashboardBLEClient(BLEClient):
             if not self._eventLoop.is_closed():
                 future.cancel()  # A closed loop has nothing left to cancel, and asking it would log an error.
             raise TimeoutError("Meshtastic Bluetooth operation timed out.") from None
+        except CancelledError:
+            # close() cancels what still waits on this loop, as when the radio drops the link. Only setup shows this
+            # error: later reads and writes report their own. The dashboard would take a cancellation for its own.
+            raise ConnectionError(BLE_SETUP_DROPPED) from None
 
     def close(self):
         thread = getattr(self, "_eventThread", None)
@@ -267,9 +305,14 @@ class DashboardBLEInterface(BLEInterface):
         return client
 
     def _waitConnected(self, timeout=30):
-        if self._setup_deadline is not None:
-            timeout = min(timeout, max(0, self._setup_deadline - monotonic()))
-        super()._waitConnected(timeout)
+        if self._setup_deadline is None:
+            return super()._waitConnected(timeout)
+        end = min(monotonic() + timeout, self._setup_deadline)
+        # Wait in short steps: when the link drops during setup, the settings never come and nothing ends this wait.
+        while not self.isConnected.wait(0.1) and monotonic() < end:
+            if self._link_lost or self._closed:
+                raise ConnectionError(BLE_SETUP_DROPPED)
+        super()._waitConnected(0)  # Fails as the library does, if the settings didn't arrive in time.
 
     def waitForConfig(self):
         if self._setup_deadline is None:
@@ -357,8 +400,7 @@ class DashboardBLEInterface(BLEInterface):
         # Write only the goodbye. The library's send path can wait for space in the radio's old send queue.
         frame = mesh_pb2.ToRadio(disconnect=True).SerializeToString()
         try:
-            client.async_await(client.bleak_client.write_gatt_char(TORADIO_UUID, frame, response=True),
-                               timeout=BLE_CLEANUP_TIMEOUT)
+            client.write_gatt_char(TORADIO_UUID, frame, response=True, timeout=BLE_CLEANUP_TIMEOUT)
         except Exception:
             # The radio can drop the link meanwhile. Disconnecting follows either way.
             LOGGER.debug("Meshtastic Bluetooth goodbye failed", exc_info=True)

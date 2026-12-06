@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import asyncio
+import concurrent.futures
 import gc
 import hashlib
 import hmac
 import http.client
 import io
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -1118,6 +1120,105 @@ class RetryTest(BluetoothRetryHarness):
         self.wait_until(lambda: target.failures == 2)
         self.assertEqual(self.log.getvalue().count("Could not connect"), 1, "A radio out of range fills the log")
 
+    def test_failed_retries_back_off_up_to_a_minute(self):
+        # A radio out of range isn't scanned for nonstop, and one switched off overnight is still found within a
+        # minute of coming back.
+        self.assertEqual(self.request()[0], 200)
+        self.drop()
+        self.failure = RuntimeError("The Meshtastic radio isn't advertising over Bluetooth.")
+        endpoint = self.KEY[1:]
+        target = bridge.bluetooth_targets[endpoint]
+        delays = []
+        with mock.patch.object(bridge, "monotonic", lambda: 1000.0):
+            for _ in range(7):
+                asyncio.run_coroutine_threadsafe(bridge.retry_bluetooth(endpoint, target), self.loop).result(5)
+                delays.append(target.retry_at - 1000.0)
+        self.assertEqual(delays, [4, 8, 16, 32, 60, 60, 60])
+
+    def test_radio_that_reconnects_starts_its_backoff_again(self):
+        self.assertEqual(self.request()[0], 200)
+        self.drop()
+        reason = "The Meshtastic radio isn't advertising over Bluetooth."
+        self.failure = RuntimeError(reason)
+        self.watch()
+        target = bridge.bluetooth_targets[self.KEY[1:]]
+        self.wait_until(lambda: target.failures == 1)
+        self.failure = None  # Back in range.
+        self.loop.call_soon_threadsafe(setattr, target, "retry_at", 0)
+        self.wait_until(lambda: bridge.connected(self.KEY))
+        time.sleep(0.3)  # Several watcher rounds while it stays connected.
+        self.failure = RuntimeError(reason)
+        self.drop()  # Out of range again.
+        self.wait_until(lambda: len(self.started) == 4 and target.task.done())
+        self.assertLessEqual(target.retry_at - time.monotonic(), 4, "The next retry waits as after a first failure")
+        self.assertEqual(self.log.getvalue().count("Could not connect"), 2,
+                         "Say why the first retry after a reconnect failed")
+
+    def test_slow_failing_retry_is_not_queued_again_meanwhile(self):
+        self.assertEqual(self.request()[0], 200)
+        self.drop()
+        self.release.clear()
+        self.failure = RuntimeError("The Meshtastic radio isn't advertising over Bluetooth.")
+        self.watch()
+        target = bridge.bluetooth_targets[self.KEY[1:]]
+        self.wait_until(lambda: len(self.started) == 2)  # The retry is connecting, slowly.
+        time.sleep(0.3)  # Several watcher rounds.
+        self.release.set()
+        self.wait_until(lambda: target.failures >= 1)
+        time.sleep(0.5)
+        self.assertEqual(len(self.started), 2, "Retries queued meanwhile ran one after another, ignoring the backoff")
+
+    def test_failed_retries_say_why_again_when_the_reason_changes(self):
+        self.assertEqual(self.request()[0], 200)
+        self.drop()
+        reasons = ["The Meshtastic radio isn't advertising over Bluetooth.",
+                   "The Meshtastic radio connected over Bluetooth but didn't send its settings."]
+        self.failure = RuntimeError(reasons[0])
+        self.watch()
+        target = bridge.bluetooth_targets[self.KEY[1:]]
+        self.wait_until(lambda: target.failures == 1)
+        self.failure = RuntimeError(reasons[1])  # Back in range, but failing differently.
+        for failures in (2, 3):
+            # Don't wait for the backoff. Clear it on the radio loop, so the failed retry has set it already.
+            self.loop.call_soon_threadsafe(setattr, target, "retry_at", 0)
+            self.wait_until(lambda n=failures: target.failures == n)
+        logged = [line.split(": ", 1)[1] for line in self.log.getvalue().splitlines()
+                  if line.startswith("Could not connect")]
+        self.assertEqual(logged, reasons, "Say why again when the reason changes, and only then")
+
+    def test_connection_cut_off_during_setup_fails_plainly_and_backs_off(self):
+        self.assertEqual(self.request()[0], 200)
+        self.drop()
+        # The library's setup can end with a cancellation from its Bluetooth loop.
+        self.failure = concurrent.futures.CancelledError()
+        self.watch()
+        target = bridge.bluetooth_targets[self.KEY[1:]]
+        self.wait_until(lambda: target.failures == 1)
+        time.sleep(0.3)
+        self.assertEqual(len(self.started), 2, "The next retry waits 4 seconds")
+        logged = [line for line in self.log.getvalue().splitlines() if line.startswith("Could not connect")]
+        self.assertEqual(len(logged), 1, logged)
+        self.assertIn("closed during setup", logged[0])
+        status, reply = self.request()
+        self.assertEqual(status, 400)
+        self.assertIn("closed during setup. Check that the radio is on and in Bluetooth range", reply["error"])
+
+    def test_retry_whose_connection_ends_cancelled_still_backs_off(self):
+        self.assertEqual(self.request()[0], 200)
+        self.drop()
+        attempts = []
+
+        async def ends_cancelled(key):
+            attempts.append(key)
+            raise asyncio.CancelledError()  # Nothing cancelled the retry itself.
+
+        with mock.patch.object(bridge, "open_meshtastic", ends_cancelled):
+            self.watch()
+            target = bridge.bluetooth_targets[self.KEY[1:]]
+            self.wait_until(lambda: target.failures == 1)
+            time.sleep(0.3)
+        self.assertEqual(len(attempts), 1, "The next retry waits 4 seconds")
+
     def test_request_whose_connection_fails_after_a_failed_retry_says_why(self):
         self.assertEqual(self.request()[0], 200)
         self.drop()
@@ -1151,6 +1252,56 @@ class RetryTest(BluetoothRetryHarness):
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(bridge.bluetooth_targets[self.KEY[1:]].key, bridge.profile(other))
         self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+
+
+class RunServerTest(unittest.TestCase):
+    def test_dashboard_watches_bluetooth_links_while_it_serves(self):
+        loop = asyncio.new_event_loop()
+        watched_on = []
+        watching = threading.Event()
+
+        async def watch():
+            watched_on.append(asyncio.get_running_loop())
+            watching.set()
+
+        class Server:
+            """Serves until Ctrl+C, without opening a port."""
+
+            def __init__(self, address, handler):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *error):
+                return False
+
+            def serve_forever(self):
+                watching.wait(2)
+                raise KeyboardInterrupt
+
+            def shutdown(self):
+                pass
+
+        def stop_loop():
+            loop.call_soon_threadsafe(loop.stop)
+            deadline = time.monotonic() + 2
+            while loop.is_running() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            loop.close()
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(stop_loop)
+        # No sign-in addresses, so the access key isn't printed.
+        with mock.patch.multiple(bridge, DashboardServer=Server, watch_bluetooth_connections=watch, loop=loop,
+                                 DATA_DIR=Path(folder.name), SIGN_IN_URLS=(), signal=mock.Mock(), stopping=False,
+                                 dashboard=None, updates=None, token=None, radios={}, connecting={}, unwanted=set()), \
+                mock.patch.dict(os.environ):
+            os.environ.pop("MESH_DASHBOARD_UPDATE_REQUEST", None)
+            os.environ.pop("MESH_DASHBOARD_UPDATE_ACTIVATION", None)
+            self.assertEqual(bridge.run_server(), 0)
+        self.assertEqual(watched_on, [loop], "Dropped Bluetooth links would never reconnect")
 
 
 class InboxTest(unittest.TestCase):

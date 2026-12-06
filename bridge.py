@@ -110,6 +110,7 @@ class BluetoothTarget:
     retry_at: float = 0.0
     failures: int = 0
     task: asyncio.Task | None = None
+    reason: str = ""  # The reason last printed for a failed retry.
 
 
 def profile(value):
@@ -241,17 +242,23 @@ def forget(key, retry=False):
     declined = key in unwanted
     unwanted.discard(key)
     error = None if attempt.cancelled() else attempt.exception()  # Reading it marks a failure as seen.
-    if error is not None and not declined and not (retry and retried_before(key)):
+    if error is not None and not declined:
         # The request that started the connection may have timed out already, so say why it failed here too.
         reason = str(error) or type(error).__name__
-        print(f"Could not connect to {':'.join(key)}: {reason}", file=sys.stderr, flush=True)
+        if not (retry and retried_before(key, reason)):
+            print(f"Could not connect to {':'.join(key)}: {reason}", file=sys.stderr, flush=True)
 
 
-def retried_before(key):
-    """A Bluetooth radio left out of range fails every retry. Say why once, not once a minute. A connection that a
-    request started is still reported: the request may have timed out, and its reason may differ."""
+def retried_before(key, reason):
+    """A Bluetooth radio left out of range fails every retry. Say why once, not once a minute, and again when the
+    reason changes. A connection that a request started is still reported: the request may have timed out, and its
+    reason may differ."""
     target = bluetooth_targets.get(key[1:])
-    return target is not None and target.key == key and target.failures > 0
+    if target is None or target.key != key:
+        return False
+    said = target.failures > 0 and target.reason == reason
+    target.reason = reason
+    return said
 
 
 async def open_radio(key):
@@ -303,6 +310,10 @@ async def open_meshtastic(key):
     def run():
         try:
             opened.set_result(MeshtasticRadio(transport, address, on_message, messages=messages))
+        except concurrent.futures.CancelledError:
+            # The radio loop would take a cancellation for its own: nothing would say why, and no retry would wait.
+            opened.set_exception(RuntimeError("The connection to the Meshtastic radio closed during setup. "
+                                              f"Check {link_check(key)}, then try again."))
         except Exception as error:
             opened.set_exception(error)
         except BaseException:
@@ -338,7 +349,10 @@ async def retry_bluetooth(endpoint, target):
             return
         try:
             await connect(target.key, retry=True)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
+            if asyncio.current_task().cancelling():
+                raise  # The retry itself was stopped.
+            # A connection attempt that ended cancelled failed too. Without a backoff it would retry every check.
             target.failures += 1
             target.retry_at = monotonic() + min(60, 4 * 2 ** min(target.failures - 1, 4))
 
