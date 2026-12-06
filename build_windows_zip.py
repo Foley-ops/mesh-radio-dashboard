@@ -19,7 +19,7 @@ RUNTIME_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea41
 SOURCE_FILES = (
     "LICENSE", "README.md", "Open Dashboard.cmd", "bridge.py", "build_windows_zip.py",
     "channel_library.py", "dashboard_store.py", "dashboard_launcher.py", "dashboard_updates.py", "index.html",
-    "meshtastic_radio.py", "requirements.txt", "VERSION",
+    "meshcore_ble.py", "meshtastic_radio.py", "requirements.txt", "VERSION",
 )
 THIRD_PARTY_SOURCES = (
     ("meshtastic", "2.7.11", "41a8c84b577daff173d36db9fdbc8bf2c7228b58e580474e9f53802ed8ea7d4a"),

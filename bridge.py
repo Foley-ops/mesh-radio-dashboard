@@ -1,23 +1,26 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Local Windows dashboard and JSON bridge for MeshCore and Meshtastic radios."""
 import asyncio
+from dataclasses import dataclass
 import inspect
 import json
 from math import isfinite
 import os
 import re
 from pathlib import Path
+from queue import Queue
 from secrets import randbits
 import sys
 import threading
-from time import time
+from time import monotonic, time
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
-from bleak import BleakClient, BleakScanner
+from bleak import BleakScanner
 from meshcore import MeshCore
 from meshcore.events import EventType
+from meshcore_ble import connect_meshcore_ble
 from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_store import DashboardStore
 from channel_library import ACTIONS as CHANNEL_LIBRARY_ACTIONS, ChannelLibrary, save_manual_channel
@@ -36,14 +39,28 @@ READ = set(GROUPS["Readings"].split()) | {"get_contacts", "get_advert_path", "ge
 LABELS = dict(send_appstart="Node profile", send_device_query="Firmware and hardware", get_bat="Battery and storage", get_time="Radio clock", get_msg="Read next inbox message", send_msg="Send direct message", send_chan_msg="Send channel message", send_advert="Broadcast node announcement")
 ACTIONS = {name: group for group, names in GROUPS.items() for name in names.split()}
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
+BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings"}
+BLUETOOTH_CHECK_INTERVAL = 2
+BLUETOOTH_PAUSED = "This radio was disconnected. Choose Connect to resume."
 loop = asyncio.new_event_loop()
 radios = {}
 locks = {}
+bluetooth_targets = {}
+paused_bluetooth = set()
+bluetooth_inboxes = {}
 node_scans = set()
 DISCOVERY_SECONDS = 12
 DISCOVERY_TYPES = {1: "Companion", 2: "Repeater", 3: "Room server", 4: "Sensor"}
 dashboard = None
 updates = None
+
+
+@dataclass
+class BluetoothTarget:
+    key: tuple[str, str, str]
+    retry_at: float = 0.0
+    failures: int = 0
+    task: asyncio.Task | None = None
 
 
 def profile(value):
@@ -69,11 +86,15 @@ def active_profile(value):
 
 
 def connected(key):
-    return bool(key in radios and radios[key].is_connected)
+    device = radios.get(key)
+    return bool(device is not None and device.is_connected)
 
 
 async def close(key):
-    device = radios.pop(key, None)
+    await close_device(radios.pop(key, None))
+
+
+async def close_device(device):
     if isinstance(device, MeshtasticRadio):
         await asyncio.to_thread(device.close)
     elif device:
@@ -109,36 +130,103 @@ def node_details(value):
     return None
 
 
+async def connect_meshtastic(key):
+    _, transport, address = key
+    if transport != "ble":
+        return await asyncio.to_thread(MeshtasticRadio, transport, address)
+    # A timed-out HTTP request must not abandon a worker that can still open a link.
+    messages = bluetooth_inboxes.setdefault(key, Queue())
+    opening = asyncio.create_task(asyncio.to_thread(MeshtasticRadio, transport, address, messages=messages))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        try:
+            device = await opening
+        except Exception:
+            pass
+        else:
+            await close_device(device)
+        raise
+
+
 async def connect(key):
+    endpoint = key[1:]
+    if endpoint in paused_bluetooth:
+        raise RuntimeError(BLUETOOTH_PAUSED)
     if connected(key):
         return radios[key]
     await close(key)
     protocol, transport, address = key
+    target = bluetooth_targets.get(endpoint)
+    if target is not None and target.key != key:
+        bluetooth_targets.pop(endpoint)
     for other in list(radios):
-        if other != key and other[1:] == key[1:]:
+        if other != key and other[1:] == endpoint:
             await close(other)
     if protocol == "meshtastic":
-        radio = await asyncio.to_thread(MeshtasticRadio, transport, address)
+        radio = await connect_meshtastic(key)
     elif transport == "usb":
         radio = await MeshCore.create_serial(address, default_timeout=4)
     else:
-        client = BleakClient(address, timeout=13, winrt={"use_cached_services": False})
-        try:
-            radio = await MeshCore.create_ble(client=client, default_timeout=4)
-        except Exception:
-            if client.is_connected:
-                await client.disconnect()
-            raise
+        radio = await connect_meshcore_ble(address)
     if not radio or not radio.is_connected:
-        if isinstance(radio, MeshtasticRadio):
-            await asyncio.to_thread(radio.close)
-        elif radio:
-            await radio.disconnect()
+        await close_device(radio)
         raise RuntimeError("The radio did not connect. Check its firmware, port, and Bluetooth pairing.")
+    if endpoint in paused_bluetooth:
+        await close_device(radio)
+        raise RuntimeError(BLUETOOTH_PAUSED)
     if protocol == "meshcore":
         radio.set_keep_channel_secrets(False)
     radios[key] = radio
+    if transport == "ble":
+        bluetooth_targets.setdefault(endpoint, BluetoothTarget(key))
     return radio
+
+
+def skip_background_read(key):
+    endpoint = key[1:]
+    target = bluetooth_targets.get(endpoint)
+    return endpoint in paused_bluetooth or (target is not None and (target.key != key or not connected(key)))
+
+
+async def retry_bluetooth(endpoint, target):
+    async with locks.setdefault(endpoint, asyncio.Lock()):
+        if bluetooth_targets.get(endpoint) is not target or connected(target.key):
+            return
+        with updates.operation() as allowed:
+            if not allowed:
+                return
+            try:
+                await connect(target.key)
+            except Exception:
+                target.failures += 1
+                target.retry_at = monotonic() + min(60, 4 * 2 ** min(target.failures - 1, 4))
+
+
+async def watch_bluetooth_connections():
+    while True:
+        await asyncio.sleep(BLUETOOTH_CHECK_INTERVAL)
+        now = monotonic()
+        for endpoint, target in bluetooth_targets.items():
+            if target.task is not None and not target.task.done():
+                continue
+            if connected(target.key):
+                target.failures = 0
+                target.retry_at = 0.0
+            elif now >= target.retry_at and not locks.setdefault(endpoint, asyncio.Lock()).locked():
+                target.task = asyncio.create_task(retry_bluetooth(endpoint, target))
+
+
+def radio_status(key):
+    is_connected = connected(key)
+    endpoint = key[1:] if key else None
+    paused = endpoint in paused_bluetooth
+    target = bluetooth_targets.get(endpoint)
+    return {
+        "connected": is_connected,
+        "reconnecting": not is_connected and not paused and target is not None and target.key == key,
+        "manual_disconnect": paused,
+    }
 
 
 async def read_meshcore_slot(commands, channel_idx):
@@ -303,11 +391,30 @@ async def scan_nodes(key):
             radio.unsubscribe(subscription)
 
 
-async def execute(key, action, args):
+async def execute(key, action, args, *, background=False, resume=False):
+    endpoint = key[1:]
+    pause = action == "disconnect" and key[1] == "ble"
+    if pause:
+        # Record the intent immediately, even if a connection attempt holds the lock.
+        paused_bluetooth.add(endpoint)
+        bluetooth_targets.pop(endpoint, None)
+    if background and skip_background_read(key):
+        return {"skipped": True}
     if action == "scan_nodes":
         return await scan_nodes(key)
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
-    async with locks.setdefault(key[1:], asyncio.Lock()):
+    async with locks.setdefault(endpoint, asyncio.Lock()):
+        if pause:
+            paused_bluetooth.add(endpoint)
+            bluetooth_targets.pop(endpoint, None)
+            for owner in list(radios):
+                if owner[1:] == endpoint:
+                    await close(owner)
+            return {"connected": False}
+        if background and skip_background_read(key):
+            return {"skipped": True}
+        if action == "overview" and resume and not background:
+            paused_bluetooth.discard(endpoint)
         if action in {"get_lora_settings", "set_lora_settings"}:
             return await meshtastic_lora_settings(key, action, args)
         if action in CHANNEL_LIBRARY_ACTIONS:
@@ -616,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": str(exc)}, 400)
         if parsed.path == "/api/catalog":
             return self.reply(catalog(key[0] if key else "meshcore"))
-        status = {"connected": connected(key)}
+        status = radio_status(key)
         if key:
             status.update(address=key[2], protocol=key[0])
         return self.reply(status)
@@ -662,12 +769,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(update_dashboard(request))
             action = request["action"]
             args = request.get("args", {})
+            background = request.get("background") is True
+            resume = request.get("resume") is True
+            if background and action not in BACKGROUND_ACTIONS:
+                raise ValueError("Only automatic overview, inbox, and LoRa settings reads can run in the background.")
             key = profile(active_profile(request.get("radio")))
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
             changes_radio = action in {"load_library_channel", "unload_library_channel", "set_lora_settings"}
             if (transmits or changes_radio or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
                 raise ValueError("Confirm this action before sending it to the radio.")
-            work = asyncio.run_coroutine_threadsafe(execute(key, action, args), loop)
+            work = asyncio.run_coroutine_threadsafe(execute(key, action, args, background=background, resume=resume), loop)
             self.reply(work.result(timeout=240 if action == "scan_channel_library" else 65))
         except TimeoutError:
             if work is not None:
@@ -701,8 +812,12 @@ def run_server():
 
         updates = UpdateManager(DATA_DIR, Path(handover) if handover else None,
                                 Path(activation) if activation else None, dashboard.backup, restart)
+        bluetooth_monitor = asyncio.run_coroutine_threadsafe(watch_bluetooth_connections(), loop)
         print(URL, flush=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            bluetooth_monitor.cancel()
     return RESTART_EXIT_CODE if restart_requested.is_set() else 0
 
 

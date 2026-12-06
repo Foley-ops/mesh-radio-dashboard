@@ -103,8 +103,10 @@ Use **Add radio** for each device. **Operator Mode** gives each radio its own
 conversation selector, message history, and composer. Turn on **Receive from
 both radios** (or **Receive from all saved radios**) to monitor them together.
 The radio picker changes the active controls while each radio can stay
-connected. Use **Disconnect** before opening a different Bluetooth client
-for the same radio.
+connected. The dashboard service retries Bluetooth connections that drop
+regardless of which tab or radio you are viewing. A radio shows
+**Reconnecting** until it returns. Use **Disconnect** to pause retries
+before opening a different Bluetooth client, and **Connect** to resume.
 
 ## Your saved data
 
@@ -157,7 +159,7 @@ test radios in this instance. Stop the bridge with Ctrl+C and close the dedicate
 For a dependency-free Python syntax check in either environment, run:
 
 ```text
-python -m compileall -q bridge.py build_windows_zip.py channel_library.py dashboard_launcher.py dashboard_store.py dashboard_updates.py meshtastic_radio.py
+python -m compileall -q bridge.py build_windows_zip.py channel_library.py dashboard_launcher.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshtastic_radio.py
 ```
 
 ## License

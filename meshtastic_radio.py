@@ -3,15 +3,25 @@
 from asyncio import get_running_loop
 from base64 import b64decode
 from binascii import Error as Base64Error
+from dataclasses import dataclass
 from hashlib import sha256
+import logging
 from math import isfinite
 from queue import Queue, Empty
 import re
-from threading import Event, Lock, Thread
-from meshtastic.ble_interface import BLEInterface
-from meshtastic.protobuf import admin_pb2, channel_pb2, config_pb2
+from threading import Event, Lock, Thread, current_thread
+from time import monotonic
+from meshtastic import publishingThread
+from meshtastic.ble_interface import BLEClient, BLEInterface, SERVICE_UUID, TORADIO_UUID
+from meshtastic.protobuf import admin_pb2, channel_pb2, config_pb2, mesh_pb2
 from meshtastic.util import DEFAULT_KEY
 from pubsub import pub
+
+
+LOGGER = logging.getLogger(__name__)
+BLE_SETUP_TIMEOUT = 25
+BLE_IO_TIMEOUT = 8
+BLE_CLEANUP_TIMEOUT = 3
 
 
 def event(event_type, **data):
@@ -80,34 +90,153 @@ def lora_config_view(config):
     }
 
 
-class DashboardBLEInterface(BLEInterface):
-    def __init__(self, *args, **kwargs):
-        self._dashboard_close_lock = Lock()
-        self._dashboard_closed = False
-        super().__init__(*args, **kwargs)
+class DashboardBLEClient(BLEClient):
+    def __init__(self, *args, setup_deadline, **kwargs):
+        self.setup_deadline = setup_deadline
+        try:
+            super().__init__(*args, **kwargs)
+        except Exception:
+            self.close()
+            raise
+
+    def async_await(self, coro, timeout=None):
+        timeout = BLE_IO_TIMEOUT if timeout is None else timeout
+        deadline = self.setup_deadline
+        if deadline is not None:
+            timeout = min(timeout, deadline - monotonic())
+        if timeout <= 0:
+            coro.close()
+            raise TimeoutError("Timed out setting up Meshtastic Bluetooth.")
+        try:
+            future = self.async_run(coro)
+        except RuntimeError:
+            coro.close()
+            raise
+        try:
+            return future.result(timeout)
+        except TimeoutError:
+            future.cancel()
+            raise TimeoutError("Meshtastic Bluetooth operation timed out.") from None
+
+    def disconnect(self):
+        self.async_await(self.bleak_client.disconnect(), timeout=BLE_CLEANUP_TIMEOUT)
 
     def close(self):
-        # The SDK's disconnect callback runs on the BLE loop. Its synchronous
-        # cleanup waits for that same loop, so hand cleanup off to a worker.
-        self.isConnected.clear()
+        thread = getattr(self, "_eventThread", None)
+        if thread is not None and thread.is_alive():
+            try:
+                self._eventLoop.call_soon_threadsafe(self._eventLoop.stop)
+            except RuntimeError:
+                pass  # The BLE loop already stopped.
+            thread.join(timeout=BLE_CLEANUP_TIMEOUT)
+
+
+class DashboardBLEInterface(BLEInterface):
+    def __init__(self, *args, on_created=None, **kwargs):
+        self._dashboard_close_lock = Lock()
+        self._dashboard_closed = False
+        self._setup_deadline = monotonic() + BLE_SETUP_TIMEOUT
+        self._exit_handler = None  # The SDK installs this only after setup succeeds.
+        if on_created is not None:
+            # The SDK can publish incoming text before its constructor returns.
+            on_created(self)
         try:
-            get_running_loop()
-        except RuntimeError:
-            self._close_dashboard_link()
-        else:
-            Thread(target=self._close_dashboard_link, name="Meshtastic BLE cleanup", daemon=True).start()
+            super().__init__(*args, **kwargs)
+        except Exception:
+            if hasattr(self, "client"):
+                self.close()
+            raise
+        self._setup_deadline = None
+        client = self.client
+        if client is not None:
+            client.setup_deadline = None
+
+    def find_device(self, address):
+        with DashboardBLEClient(setup_deadline=self._setup_deadline) as scanner:
+            advertised = scanner.discover(timeout=5, return_adv=True, service_uuids=[SERVICE_UUID])
+        matches = [device for device, data in advertised.values()
+                   if SERVICE_UUID in data.service_uuids and address in (None, device.address, device.name)]
+        if len(matches) != 1:
+            raise self.BLEError("Could not find the saved Meshtastic Bluetooth radio.")
+        return matches[0]
+
+    def connect(self, address=None):
+        device = self.find_device(address)
+        client = DashboardBLEClient(device, setup_deadline=self._setup_deadline,
+                                    disconnected_callback=lambda _: self.close())
+        # Keep the client reachable if the connection or notification setup fails.
+        self.client = client
+        client.connect()
+        return client
+
+    def _waitConnected(self, timeout=30):
+        if self._setup_deadline is not None:
+            timeout = min(timeout, max(0, self._setup_deadline - monotonic()))
+        super()._waitConnected(timeout)
+
+    def waitForConfig(self):
+        if self._setup_deadline is None:
+            return super().waitForConfig()
+        # _waitConnected only returns after the SDK has processed config_complete.
+        if not (self.myInfo and self.nodes and self.localNode.localConfig and self.localNode.channels):
+            raise self.MeshInterfaceError("The radio returned incomplete Meshtastic settings.")
+
+    def _sendDisconnect(self):
+        client = self.client
+        if client and client.bleak_client.is_connected and not self.noProto:
+            # Send only the disconnect control frame. The SDK's general send path
+            # can otherwise wait for space in an old TX queue during shutdown.
+            frame = mesh_pb2.ToRadio(disconnect=True).SerializeToString()
+            client.async_await(client.bleak_client.write_gatt_char(TORADIO_UUID, frame, response=True),
+                               timeout=BLE_CLEANUP_TIMEOUT)
+
+    def _receiveFromRadioImpl(self):
+        try:
+            super()._receiveFromRadioImpl()
+        except Exception:
+            LOGGER.debug("Meshtastic Bluetooth receive stopped", exc_info=True)
+        finally:
+            if not self._dashboard_closed:
+                self.close()
+
+    def close(self):
+        # SDK cleanup waits for the BLE loop and receive thread. Neither can
+        # run it directly in its own disconnect callback or error handler.
+        self.isConnected.clear()
+        if current_thread() is not getattr(self, "_receiveThread", None):
+            try:
+                get_running_loop()
+            except RuntimeError:
+                self._close_dashboard_link()
+                return
+        Thread(target=self._close_dashboard_link, name="Meshtastic BLE cleanup", daemon=True).start()
 
     def _close_dashboard_link(self):
         with self._dashboard_close_lock:
             if self._dashboard_closed:
                 return
             self._dashboard_closed = True
-            super().close()
+            client = self.client
+            if client is not None:
+                client.setup_deadline = None
+            try:
+                super().close()
+            except Exception:
+                LOGGER.debug("Meshtastic Bluetooth cleanup failed", exc_info=True)
+                if client is not None:
+                    client.close()
+                    self.client = None
+                self._disconnected()
+
+
+@dataclass(frozen=True)
+class _PendingText:
+    packet: dict
 
 
 class MeshtasticRadio:
-    def __init__(self, transport, address):
-        self.messages = Queue()
+    def __init__(self, transport, address, *, messages=None):
+        self.messages = Queue() if messages is None else messages
         self.interface = None
         pub.subscribe(self.receive, "meshtastic.receive.text")
         try:
@@ -115,18 +244,43 @@ class MeshtasticRadio:
                 from meshtastic.serial_interface import SerialInterface
                 self.interface = SerialInterface(devPath=address, timeout=20)
             else:
-                self.interface = DashboardBLEInterface(address=address, timeout=20)
+                self.interface = DashboardBLEInterface(address=address, timeout=20, on_created=self._attach_interface)
         except Exception:
-            pub.unsubscribe(self.receive, "meshtastic.receive.text")
+            self._unsubscribe_text()
             raise
+
+    def _attach_interface(self, interface):
+        self.interface = interface
 
     @property
     def is_connected(self):
         return self.interface.isConnected.is_set()
 
     def close(self):
-        pub.unsubscribe(self.receive, "meshtastic.receive.text")
+        if isinstance(self.interface, DashboardBLEInterface):
+            try:
+                self.interface.close()
+            finally:
+                self._unsubscribe_text()
+            return
+        self._unsubscribe_text()
         self.interface.close()
+
+    def _unsubscribe_text(self):
+        if not isinstance(self.interface, DashboardBLEInterface):
+            pub.unsubscribe(self.receive, "meshtastic.receive.text")
+            return
+        drained = Event()
+
+        def unsubscribe():
+            try:
+                pub.unsubscribe(self.receive, "meshtastic.receive.text")
+            finally:
+                drained.set()
+
+        # The publisher processes text queued by the receiver before removing this listener.
+        publishingThread.queueWork(unsubscribe)
+        drained.wait(1)
 
     def scan_nodes(self):
         """Read the radio's known nodes without sending a mesh broadcast."""
@@ -153,11 +307,19 @@ class MeshtasticRadio:
     def receive(self, packet, interface):
         if interface is not self.interface:
             return
+        local = getattr(interface.myInfo, "my_node_num", None)
+        if isinstance(interface, DashboardBLEInterface) and local is None:
+            # Keep FIFO order across reconnects and wait for the local node ID before filtering.
+            self.messages.put(_PendingText(packet))
+        elif message := self._message_event(packet, interface, local):
+            self.messages.put(message)
+
+    @staticmethod
+    def _message_event(packet, interface, local):
         sender = packet.get("fromId") or ("!%08x" % packet.get("from", 0))
         text = packet.get("decoded", {}).get("text")
         if text is None:
             return
-        local = getattr(interface.myInfo, "my_node_num", None)
         if packet.get("from") == local:
             return
         data = {"text": text, "sender_timestamp": packet.get("rxTime")}
@@ -167,9 +329,25 @@ class MeshtasticRadio:
         destination = packet.get("to")
         if destination in (0xffffffff, None) or packet.get("toId") == "^all":
             name = (interface.nodes or {}).get(sender, {}).get("user", {}).get("longName", sender)
-            self.messages.put(event("channel_message", channel_idx=packet.get("channel", 0), **{**data, "text": f"{name}: {text}"}))
-        elif local is None or destination == local:
-            self.messages.put(event("contact_message", pubkey_prefix=sender, **data))
+            data["text"] = f"{name}: {text}"
+            return event("channel_message", channel_idx=packet.get("channel", 0), **data)
+        if local is None or destination == local:
+            return event("contact_message", pubkey_prefix=sender, **data)
+
+    def _next_message(self):
+        interface = self.interface
+        local = getattr(interface.myInfo, "my_node_num", None)
+        if isinstance(interface, DashboardBLEInterface) and local is None:
+            return event("no_more_messages")
+        while True:
+            try:
+                message = self.messages.get_nowait()
+            except Empty:
+                return event("no_more_messages")
+            if isinstance(message, _PendingText):
+                message = self._message_event(message.packet, interface, local)
+            if message is not None:
+                return message
 
     def read_admin(self, request, field):
         """Read a response from the local node through the SDK's admin transport."""
@@ -374,10 +552,7 @@ class MeshtasticRadio:
         if action == "remove_channel":
             return self.remove_channel(**args)
         if action == "get_msg":
-            try:
-                return self.messages.get_nowait()
-            except Empty:
-                return event("no_more_messages")
+            return self._next_message()
         if action in {"send_msg", "send_chan_msg"}:
             if action == "send_msg":
                 packet = iface.sendText(args["msg"], destinationId=args["dst"], wantAck=True)
