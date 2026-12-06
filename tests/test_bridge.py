@@ -232,7 +232,7 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(send(action="get_msg", background=True, confirm=True)[0], 200)
             status, reply = send(action="send_msg", background=True, confirm=True)
             self.assertEqual(status, 400)
-            self.assertIn("Only automatic", reply["error"])
+            self.assertIn("can run in the background", reply["error"])
             self.assertEqual(send(action="overview", background="yes")[0], 200)
         self.assertEqual(calls, [("disconnect", {"background": False, "resume": False}),
                                  ("overview", {"background": False, "resume": True}),
@@ -394,12 +394,12 @@ class ExecuteTest(unittest.TestCase):
         bridge.radios[key] = old
         try:
             with mock.patch.object(bridge, "MeshtasticRadio", Radio):
-                device, settings = asyncio.run(bridge.reconnect_meshtastic_lora(key))
+                device = asyncio.run(bridge.reconnect_meshtastic_config(key))
         finally:
             bridge.radios.pop(key, None)
         self.assertTrue(old.closed)
         self.assertIsNot(device, old)
-        self.assertEqual(settings, "settings")
+        self.assertEqual(device.just_connected_lora_settings(), "settings")
         saved = device.on_message({"event": "contact_message", "data": {"pubkey_prefix": "!0000abcd", "text": "after"}})
         self.assertEqual(saved["saved_message"]["text"], "after")
 
@@ -830,7 +830,7 @@ class TransportWordingTest(unittest.TestCase):
             raise RuntimeError("The radio did not connect.")
 
         with mock.patch.object(bridge, "connect", connect), \
-                mock.patch.object(bridge, "reconnect_meshtastic_lora", reconnect), \
+                mock.patch.object(bridge, "reconnect_meshtastic_config", reconnect), \
                 self.assertRaises(RuntimeError) as caught:
             asyncio.run(bridge.meshtastic_lora_settings(bridge.profile(radio), "get_lora_settings", {}))
         return str(caught.exception)

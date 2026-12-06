@@ -26,6 +26,7 @@ from bleak import BleakScanner
 from meshcore import MeshCore
 from meshcore.events import EventType
 from meshcore_ble import connect_meshcore_ble
+from meshcore_contacts import parse_contact, save_contact
 from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore
@@ -70,7 +71,7 @@ REQUEST_TIMEOUT = 65
 # try again.
 CHANNEL_SCAN_TIMEOUT = 240
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
-BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings"}
+BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings", "get_radio_settings", "get_meshtastic_device_config"}
 BLUETOOTH_CHECK_INTERVAL = 2
 BLUETOOTH_PAUSED = ("This radio was disconnected. Choose Connect and refresh (Connect in Operator Mode) to connect it "
                     "again.")
@@ -573,8 +574,12 @@ async def execute(key, action, args, *, background=False, resume=False):
     async with locks.setdefault(endpoint, asyncio.Lock()):
         if background and skip_background_read(key):
             return {"skipped": True}
+        if action == "get_radio_settings":
+            return await read_radio_settings(key)
         if action in {"get_lora_settings", "set_lora_settings"}:
             return await meshtastic_lora_settings(key, action, args)
+        if action in {"get_meshtastic_device_config", "set_meshtastic_device_config"}:
+            return await meshtastic_device_settings(key, action, args)
         if action in CHANNEL_LIBRARY_ACTIONS:
             library = ChannelLibrary(dashboard, key, await connect(key))
             if action == "scan_channel_library":
@@ -587,7 +592,14 @@ async def execute(key, action, args, *, background=False, resume=False):
             channel_id = args.pop("expected_channel_id", None)
             if dashboard is not None and isinstance(name, str):
                 await asyncio.to_thread(dashboard.verify_channel_destination, ":".join(key), args.get("chan"), name, channel_id)
-        result = await execute_command(key, action, args)
+        if action == "import_meshcore_contact":
+            if key[0] != "meshcore":
+                raise ValueError("Choose a MeshCore radio to add this contact.")
+            contact = parse_contact(**args)
+            saved = await save_contact(await connect(key), contact)
+            result = {"event": "meshcore_contact", "data": saved}
+        else:
+            result = await execute_command(key, action, args)
         if dashboard is None or not isinstance(result, dict) or "saved_message" in result:
             # Meshtastic texts are journaled when they arrive.
             return result
@@ -655,10 +667,9 @@ def link_check(key):
     return "that the radio is on and in Bluetooth range"
 
 
-async def reconnect_meshtastic_lora(key):
+async def reconnect_meshtastic_config(key):
     await close(key)
-    device = await connect(key)
-    return device, device.just_connected_lora_settings()
+    return await connect(key)
 
 
 async def meshtastic_lora_settings(key, action, args):
@@ -670,7 +681,8 @@ async def meshtastic_lora_settings(key, action, args):
             saved = await asyncio.to_thread(device.read_lora_settings)
         except Exception:
             try:
-                _, saved = await reconnect_meshtastic_lora(key)
+                device = await reconnect_meshtastic_config(key)
+                saved = device.just_connected_lora_settings()
             except Exception:
                 raise RuntimeError(f"Could not read LoRa settings after reconnecting. Check {link_check(key)}, "
                                    "then try Read settings again.") from None
@@ -687,7 +699,8 @@ async def meshtastic_lora_settings(key, action, args):
         except Exception:
             try:
                 # The radio may restart after applying the write. Reconnect without resending it.
-                device, saved = await reconnect_meshtastic_lora(key)
+                device = await reconnect_meshtastic_config(key)
+                saved = device.just_connected_lora_settings()
             except Exception:
                 break
         verified = lora_config_view(saved)
@@ -698,6 +711,136 @@ async def meshtastic_lora_settings(key, action, args):
     if verified is not None:
         raise RuntimeError("The radio reported different LoRa settings after saving. Read its current settings before retrying.")
     raise RuntimeError("The settings were sent, but the radio did not confirm them. Read the settings again before retrying.")
+
+
+async def read_meshtastic_device_config(key, device):
+    try:
+        return device, await asyncio.to_thread(device.read_device_settings)
+    except Exception:
+        device = await reconnect_meshtastic_config(key)
+        return device, device.just_connected_device_settings()
+
+
+async def meshtastic_device_settings(key, action, args):
+    if key[0] != "meshtastic":
+        raise ValueError("Choose a Meshtastic radio to use these device settings.")
+    try:
+        device, current = await read_meshtastic_device_config(key, await connect(key))
+    except Exception as exc:
+        raise RuntimeError(f"Could not read Meshtastic device settings. {exc}") from None
+    if action == "get_meshtastic_device_config":
+        return device.device_config_view(current)
+    try:
+        changed = await asyncio.to_thread(device.write_device_settings, current, **args)
+    except RuntimeError:
+        # A lost send reply is ambiguous. Read back the settings without resending the write.
+        changed = True
+    if not changed:
+        return device.device_config_view(current)
+
+    expected = {"role": args["role"], "rebroadcast_mode": args["rebroadcast_mode"]}
+    verified = None
+    for attempt in range(2):
+        try:
+            device, saved = await read_meshtastic_device_config(key, device)
+        except Exception:
+            break
+        verified = device.device_config_view(saved)
+        if verified["settings"] == expected:
+            return verified
+        if attempt == 0:
+            await asyncio.sleep(0.4)
+    if verified is not None:
+        return {**verified, "warning": "The radio reported different values after the save. The panel shows its last reported settings."}
+    raise RuntimeError("Could not verify the device settings after saving. Reconnect and read them before retrying. Use USB if Bluetooth is unavailable.")
+
+
+def settings_section(name, *entries):
+    fields = []
+    for label, value, *units in entries:
+        if not isinstance(value, (str, bool, int, float)) or (isinstance(value, str) and not value.strip()):
+            continue
+        if isinstance(value, float) and not isfinite(value):
+            continue
+        if units:
+            value = f"{value} {units[0]}"
+        fields.append({"label": label, "value": value})
+    return {"name": name, "fields": fields}
+
+
+def config_enum(config, field):
+    enum = config.DESCRIPTOR.fields_by_name[field].enum_type
+    number = getattr(config, field)
+    value = enum.values_by_number.get(number)
+    return value.name if value else str(number)
+
+
+async def read_radio_settings(key):
+    device = radios.get(key)
+    if device is None or not device.is_connected:
+        return {"skipped": True}
+    if isinstance(device, MeshtasticRadio):
+        sections = await asyncio.to_thread(meshtastic_settings_sections, device)
+    else:
+        sections = await meshcore_settings_sections(device.commands)
+    return {"event": "radio_settings", "data": {"sections": [section for section in sections if section["fields"]]}}
+
+
+def meshtastic_settings_sections(device):
+    lora = device.read_lora_settings()
+    profile = device.run("send_appstart")["data"]
+    hardware = device.run("send_device_query")["data"]
+    local = device.interface.localNode.localConfig
+    role = config_enum(local.device, "role").replace("_", " ").title() if local.HasField("device") else None
+    rebroadcast = config_enum(local.device, "rebroadcast_mode").replace("_", " ").title() if local.HasField("device") else None
+    region = config_enum(lora, "region")
+    preset = config_enum(lora, "modem_preset").replace("_", " ").title() if lora.use_preset else "Custom"
+    return [
+        settings_section("Device", ("Node name", profile.get("name")), ("Short name", profile.get("short_name")),
+                         ("Model", hardware.get("model")), ("Firmware", hardware.get("ver")),
+                         ("Role", role), ("Rebroadcast mode", rebroadcast), ("Channel slots", hardware.get("max_channels"))),
+        settings_section("LoRa", ("Region", "Not set" if region == "UNSET" else region.replace("_", " ")),
+                         ("Modem preset", preset), ("Frequency slot", lora.channel_num or "Automatic"),
+                         ("Fixed frequency", lora.override_frequency or None, "MHz"),
+                         ("Bandwidth", lora.bandwidth if not lora.use_preset else None, "kHz"),
+                         ("Spreading factor", lora.spread_factor if not lora.use_preset else None),
+                         ("Coding rate", lora.coding_rate if not lora.use_preset else None),
+                         ("Hop limit", lora.hop_limit), ("Transmit enabled", lora.tx_enabled),
+                         ("Transmit power", f"{lora.tx_power} dBm" if lora.tx_power else "Automatic")),
+    ]
+
+
+async def meshcore_settings_sections(commands):
+    profile = await commands.send_appstart()
+    if profile is None or profile.type != EventType.SELF_INFO:
+        raise RuntimeError("The radio did not return its current settings. Try refreshing settings again.")
+    current = profile.payload or {}
+    device = await commands.send_device_query()
+    hardware = (device.payload or {}) if device is not None and device.type == EventType.DEVICE_INFO else {}
+    autoadd_result = await commands.get_autoadd_config()
+    autoadd = (autoadd_result.payload or {}) if autoadd_result is not None and autoadd_result.type == EventType.AUTOADD_CONFIG else {}
+    tuning_result = await commands.get_tuning()
+    tuning = (tuning_result.payload or {}) if tuning_result is not None and tuning_result.type == EventType.TUNING_PARAMS else {}
+    return [
+        settings_section("Device", ("Node name", current.get("name")), ("Model", hardware.get("model")),
+                         ("Firmware", hardware.get("ver")), ("Channel slots", hardware.get("max_channels")),
+                         ("Contact limit", hardware.get("max_contacts"))),
+        settings_section("LoRa", ("Frequency", current.get("radio_freq"), "MHz"),
+                         ("Bandwidth", current.get("radio_bw"), "kHz"),
+                         ("Spreading factor", current.get("radio_sf")), ("Coding rate", current.get("radio_cr")),
+                         ("Transmit power", current.get("tx_power"), "dBm"),
+                         ("Maximum transmit power", current.get("max_tx_power"), "dBm")),
+        settings_section("Contacts and routing", ("Add contacts manually", current.get("manual_add_contacts")),
+                         ("Auto-add flags", autoadd.get("config")), ("Auto-add hop limit", autoadd.get("max_hops")),
+                         ("Path hash mode", hardware.get("path_hash_mode")),
+                         ("Multiple acknowledgements", current.get("multi_acks"))),
+        settings_section("Announcement and telemetry", ("Advertisement location policy", current.get("adv_loc_policy")),
+                         ("Basic telemetry mode", current.get("telemetry_mode_base")),
+                         ("Location telemetry mode", current.get("telemetry_mode_loc")),
+                         ("Environment telemetry mode", current.get("telemetry_mode_env"))),
+        settings_section("Tuning", ("Receive delay", tuning.get("rx_delay")),
+                         ("Airtime factor", tuning.get("airtime_factor"))),
+    ]
 
 
 async def execute_command(key, action, args):
@@ -817,7 +960,7 @@ def catalog(protocol="meshcore"):
 
 BOOLEAN_PREFERENCES = {
     "radio.dashboard.operatorMode", "radio.dashboard.keepOthersRefreshed",
-    "radio.dashboard.receiveFromBoth"
+    "radio.dashboard.receiveFromBoth", "radio.dashboard.overviewAll",
 }
 
 
@@ -1063,10 +1206,13 @@ class Handler(BaseHTTPRequestHandler):
             background = request.get("background") is True
             resume = request.get("resume") is True
             if background and action not in BACKGROUND_ACTIONS:
-                raise ValueError("Only automatic overview, inbox, and LoRa settings reads can run in the background.")
+                raise ValueError("Only overview, inbox, and settings reads can run in the background.")
             key = profile(active_profile(request.get("radio")))
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
-            changes_radio = action in {"load_library_channel", "unload_library_channel", "set_lora_settings"}
+            changes_radio = action in {
+                "load_library_channel", "unload_library_channel", "set_lora_settings", "set_meshtastic_device_config",
+                "import_meshcore_contact",
+            }
             if (transmits or changes_radio or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
                 raise ValueError("Confirm this action before sending it to the radio.")
             work = asyncio.run_coroutine_threadsafe(execute(key, action, args, background=background, resume=resume),

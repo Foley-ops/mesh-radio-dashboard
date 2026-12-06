@@ -68,7 +68,7 @@ RUNTIME_PRUNE = (
 COMMON_FILES = (
     "LICENSE", "README.md", "VERSION", "bridge.py", "build_release.py", "channel_library.py",
     "dashboard_launcher.py", "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py",
-    "index.html", "meshcore_ble.py", "meshtastic_radio.py", "requirements.in", "requirements.txt",
+    "index.html", "meshcore_ble.py", "meshcore_contacts.py", "meshtastic_radio.py", "requirements.in", "requirements.txt",
 )
 LAUNCHERS = {
     "windows-x64": ("Open Dashboard.cmd",),

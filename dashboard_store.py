@@ -286,7 +286,8 @@ class DashboardStore:
         slot_update = (action == "get_channel" and event == "channel_info") or (
             action in {"set_channel", "remove_channel"} and event == "command_ok")
         contacts_update = action == "get_contacts" and event == "contacts"
-        if record is None and not slot_update and not contacts_update and capacity is None and not names:
+        contact_import = action == "import_meshcore_contact" and event == "meshcore_contact"
+        if record is None and not slot_update and not contacts_update and not contact_import and capacity is None and not names:
             return result
         retired = {}
 
@@ -299,6 +300,8 @@ class DashboardStore:
                 history["contacts"] = {
                     key: entry.get("adv_name") or key[:12] for key, entry in data.items()
                 }
+            if contact_import:
+                history["contacts"][data["public_key"]] = data["name"]
             if names:
                 history["ownNames"] = names
             if type(capacity) is int and 0 < capacity <= 256:
