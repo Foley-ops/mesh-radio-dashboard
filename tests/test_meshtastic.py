@@ -1045,7 +1045,9 @@ class BluetoothSetupTest(unittest.TestCase):
             self.link.unread.append(text.SerializeToString())  # A text waits on the radio.
             self.assertEqual(radio.run("send_chan_msg", msg="hello", chan=0)["event"], "command_ok")
             received = radio.messages.get(timeout=5)  # The library reads from the radio after each write.
-        self.assertEqual(self.link.written[-1].packet.decoded.payload, b"hello")
+        # The library's receive thread sends a heartbeat when setup finishes, which can land after the text.
+        sent = [request.packet.decoded.payload for request in self.link.written if request.HasField("packet")]
+        self.assertEqual(sent[-1], b"hello")
         self.assertEqual(received["data"]["text"], "!0000abcd: still here")
         self.assertTrue(radio.is_connected)
         self.assertIsNone(radio.interface._setup_deadline,
