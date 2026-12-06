@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+  compose:
+    name: Docker Compose (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # x64 hosts and 64-bit Raspberry Pis.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start the dashboard
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Check that it answers and prints a sign-in address
+        run: |
+          test "$(curl -fsS http://127.0.0.1:8765/api/health)" = "Mesh Radio Dashboard"
+          docker compose logs dashboard | grep -q "Dashboard: http://127.0.0.1:8765/#token="
+      - name: Show the container log
+        if: failure()
+        run: docker compose logs dashboard
+      - name: Remove the container and its data
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,4 @@
+# Keep line endings exactly as committed. Shell scripts must stay LF; batch files stay CRLF.
+*.sh -text
+*.command -text
+*.cmd -text

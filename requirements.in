@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Direct dependencies. requirements.txt pins these and every dependency, with hashes, for all platforms:
+#   uv pip compile requirements.in --universal --python-version 3.14 --generate-hashes -o requirements.txt
+bleak==3.1.0
+meshcore==2.3.22
+meshtastic==2.7.11
+Pypubsub==4.0.7
+pyserial==3.5

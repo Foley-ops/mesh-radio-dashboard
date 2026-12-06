@@ -27,7 +27,12 @@ if /i not "%~1"=="--no-browser" pause
 exit /b 1
 
 :open
-if /i not "%~1"=="--no-browser" start "" "%DASH_URL%/"
+if /i "%~1"=="--no-browser" exit /b 0
+rem The launcher prints the address with this PC's access key, so the browser signs in.
+set "OPEN_URL="
+if exist "%DASH_PY%" for /f "usebackq delims=" %%u in (`""%DASH_PY%" "%~dp0dashboard_launcher.py" --print-url"`) do set "OPEN_URL=%%u"
+if not defined OPEN_URL set "OPEN_URL=%DASH_URL%/"
+start "" "%OPEN_URL%"
 exit /b 0
 
 :ready

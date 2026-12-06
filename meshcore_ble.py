@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Use a bounded Windows Bluetooth connection for the MeshCore SDK."""
+"""Connect the MeshCore SDK to a radio over Bluetooth, with a time limit."""
 
 import asyncio
 import sys
 
 from bleak import BleakClient
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakDeviceNotFoundError, BleakError
+from bleak.exc import BleakBluetoothNotAvailableError, BleakDeviceNotFoundError, BleakError
 from meshcore import MeshCore
 from meshcore.ble_cx import BLEConnection, UART_RX_CHAR_UUID, UART_SERVICE_UUID, UART_TX_CHAR_UUID
+
+from dashboard_platform import DISTRIBUTION
 
 
 CONNECT_TIMEOUT = 20
@@ -36,6 +38,7 @@ class DashboardMeshCoreBLE(BLEConnection):
                 await self.disconnect()
                 await self._open_client(self.address)
         else:
+            # bleak on macOS and Linux needs a device it found itself, so it scans for the address first.
             await self._open_client(self.address)
 
         client = self.client
@@ -77,16 +80,22 @@ async def connect_meshcore_ble(address):
         async with asyncio.timeout(CONNECT_TIMEOUT):
             reply = await radio.connect()
     except BleakDeviceNotFoundError as error:
-        raise ConnectionError("Windows could not find the MeshCore radio. "
-                              "Check that it is powered on, in range, and paired.") from error
+        raise ConnectionError("The MeshCore radio isn't advertising over Bluetooth. Check that it's on and in range, "
+                              "and disconnect any other app or phone using it.") from error
     except TimeoutError as error:
         raise ConnectionError("Bluetooth setup timed out for the MeshCore radio. "
                               "Check that it is powered on, in range, and available.") from error
     except (BleakError, OSError) as error:
         if isinstance(error, ConnectionError):
             raise
-        raise ConnectionError("Windows could not open the MeshCore Bluetooth connection. "
-                              "Check its pairing and whether another app is connected.") from error
+        # These are about this computer, not the radio, so pairing advice would mislead.
+        if isinstance(error, (BleakBluetoothNotAvailableError, PermissionError)):
+            raise ConnectionError("Bluetooth on this computer is off or not allowed. Turn it on and allow Bluetooth "
+                                  "access, then try again.") from error
+        if DISTRIBUTION == "docker" and isinstance(error, FileNotFoundError):
+            raise ConnectionError("This container has no Bluetooth. Add compose.bluetooth.yaml to use it.") from error
+        raise ConnectionError("Could not open the Bluetooth connection to the MeshCore radio. "
+                              "Check its pairing and that no other app or phone is connected to it.") from error
     if reply is None or not radio.is_connected:
         await radio.disconnect()
         raise ConnectionError("The MeshCore radio did not answer after Bluetooth connected.")

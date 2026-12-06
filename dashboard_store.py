@@ -289,6 +289,7 @@ class DashboardStore:
         contact_import = action == "import_meshcore_contact" and event == "meshcore_contact"
         if record is None and not slot_update and not contacts_update and not contact_import and capacity is None and not names:
             return result
+        retired = {}
 
         def save(state):
             history = inbox_for(state, radio)
@@ -309,11 +310,21 @@ class DashboardStore:
                 slot = data.get("channel_idx", args.get("channel_idx"))
                 name = "" if archive is not None else data.get("channel_name", args.get("channel_name"))
                 if type(slot) is int and isinstance(name, str):
+                    index = str(slot)
                     known = history.get("librarySlots", {})
-                    if action != "get_channel" or known.get(str(slot), {}).get("name") != name:
-                        known.pop(str(slot), None)
-                    if not name or history["channels"].get(str(slot)) != name:
-                        history.get("channelScopes", {}).pop(str(slot), None)
+                    loaded = known.get(index, {})
+                    previous = history["channels"].get(index)
+                    label = archive
+                    if label is None and previous and previous != name:
+                        # The slot now holds a different channel. Keep the old conversation apart from it.
+                        label = retired["channel"] = {"id": uuid4().hex, "name": previous}
+                    if label is not None and loaded.get("id") and loaded.get("name") == label["name"]:
+                        # Use the saved channel's id, so loading it from the library restores this conversation.
+                        label["id"] = loaded["id"]
+                    if action != "get_channel" or loaded.get("name") != name:
+                        known.pop(index, None)
+                    if not name or previous != name:
+                        history.get("channelScopes", {}).pop(index, None)
                     history["emptySlots"] = [i for i in history["emptySlots"] if i != slot]
                     if name:
                         history["channels"][str(slot)] = name
@@ -321,10 +332,10 @@ class DashboardStore:
                         history["channels"].pop(str(slot), None)
                         history["emptySlots"].append(slot)
                         history["emptySlots"].sort()
-                    if archive is not None:
+                    if label is not None:
                         for message in history["messages"]:
                             if message.get("channel") == slot and not message.get("removedChannel"):
-                                message["removedChannel"] = archive
+                                message["removedChannel"] = label
             if "slotCapacity" in history:
                 limit = history["slotCapacity"]
                 if "librarySlots" in history:
@@ -342,5 +353,7 @@ class DashboardStore:
             response["saved_message"] = record
         if archive is not None:
             response["removed_channel"] = archive
+        if retired:
+            response["archived_channel"] = retired["channel"]
         return response
 
