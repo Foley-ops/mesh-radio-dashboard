@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import io
+import os
 import stat
 import tarfile
 import tempfile
@@ -38,6 +39,14 @@ def make_zip(path, files, links=()):
             info = ZipInfo(name)
             info.external_attr = (stat.S_IFLNK | 0o777) << 16
             archive.writestr(info, "target")
+
+
+def add_raw_member(path, name):
+    """Add a member whose name keeps any backslashes, as a ZIP made elsewhere can have."""
+    info = ZipInfo()
+    info.filename = name  # ZipInfo(name) would turn backslashes into "/" on Windows.
+    with ZipFile(path, "a") as archive:
+        archive.writestr(info, b"x")
 
 
 def make_tar(path, files, extra=()):
@@ -118,15 +127,28 @@ class UnpackTest(unittest.TestCase):
         self.assertTrue((self.output / PACKAGE_NAME / "runtime" / "python.exe").is_file())
 
     def test_unsafe_zip_paths_are_refused(self):
-        unsafe = [f"{PACKAGE_NAME}/../evil.txt", "/etc/evil", f"{PACKAGE_NAME}\\evil.txt",
+        unsafe = [f"{PACKAGE_NAME}/../evil.txt", "/etc/evil", f"{PACKAGE_NAME}\\..\\evil.txt", "\\evil.txt",
                   f"{PACKAGE_NAME}/C:runtime/evil.py", f"{PACKAGE_NAME}/C:", f"{PACKAGE_NAME}/NUL",
                   "Other Folder/evil.txt"]
         for index, name in enumerate(unsafe):
             with self.subTest(name=name):
                 archive = self.root / f"bad{index}.zip"
-                make_zip(archive, {**package_files("windows-x64"), name: b"x"})
+                make_zip(archive, package_files("windows-x64"))
+                add_raw_member(archive, name)
                 with self.assertRaises(UpdateError):
                     self.unpack(archive, "windows-x64")
+
+    def test_backslash_zip_names_stay_in_the_package(self):
+        archive = self.root / "backslash.zip"
+        make_zip(archive, package_files("windows-x64"))
+        add_raw_member(archive, f"{PACKAGE_NAME}/folder\\evil.txt")
+        if os.sep == "\\":
+            # zipfile reads a backslash as "/" on Windows, so this is a file in a folder of the package.
+            self.unpack(archive, "windows-x64")
+            self.assertTrue((self.output / PACKAGE_NAME / "folder" / "evil.txt").is_file())
+        else:
+            with self.assertRaises(UpdateError):
+                self.unpack(archive, "windows-x64")
 
     def test_zip_links_and_duplicate_names_are_refused(self):
         archive = self.root / "link.zip"
