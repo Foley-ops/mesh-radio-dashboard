@@ -270,7 +270,9 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .channel-manager td{overflow-wrap:anywhere}
 #channelSlotRows td:first-child{white-space:nowrap}
 .channel-manager td:last-child{text-align:right}
-.channel-manager td button{font-size:.82rem;padding:5px 8px;white-space:nowrap}
+.channel-manager :is(th,td) button{font-size:.82rem;padding:5px 8px;white-space:nowrap}
+.channel-slot-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.channel-slot-actions{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .channel-manager details{margin-top:13px}
 .channel-manager .library-filter input,#libraryPlacement select{width:100%}
 .settings-editor{margin-bottom:14px}
@@ -290,6 +292,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #libraryPlacement::backdrop{background:#03070cc4}
 #libraryPlacement h2{margin-bottom:9px}
 #libraryPlacement .row{justify-content:flex-end}
+#libraryPlacement [hidden],#libraryPlacementStatus:empty{display:none}
 @media(max-width:830px){.channel-manager{grid-template-columns:1fr}}
 .radio-settings-board{display:grid;gap:12px;margin-top:14px}
 .radio-settings-board[hidden],.radio-settings-board [hidden]{display:none}
@@ -426,8 +429,16 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 <dialog id="libraryPlacement" aria-labelledby="libraryPlacementTitle">
   <form id="libraryPlacementForm">
     <h2 id="libraryPlacementTitle">Load saved channel</h2>
-    <label>Radio slot<select id="librarySlotPicker" required></select></label>
+    <label id="librarySlotChoice">Radio slot<select id="librarySlotPicker" required></select></label>
+    <label id="librarySavedChoice" hidden>Channel<select id="librarySavedPicker" required></select></label>
+    <div id="libraryNewChannel" hidden>
+      <label>Channel name<input id="libraryNewName"></label>
+      <label>Shared key<input id="libraryNewKey" type="password" autocomplete="off"></label>
+      <small id="libraryNewKeyHint"></small>
+      <div class="row"><button id="generateLibraryKey" type="button">Generate key</button><button id="showLibraryKey" type="button" aria-controls="libraryNewKey" aria-pressed="false">Show key</button></div>
+    </div>
     <p id="libraryPlacementHint" class="muted"></p>
+    <p id="libraryPlacementStatus" class="error" role="status"></p>
     <div class="row"><button id="closeLibraryPlacement" type="button">Cancel</button><button id="placeLibraryChannel" class="primary" type="submit">Load channel</button></div>
   </form>
 </dialog>
@@ -508,7 +519,9 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     <div class="row"><h2>Loaded on radio</h2><button id="scanChannelLibrary" type="button" class="primary">Read &amp; import channels</button></div>
     <p id="channelSlotSummary" class="muted"></p>
     <table aria-label="Radio channel slots">
-      <thead><tr><th scope="col">Slot</th><th scope="col">Channel</th><th scope="col">State</th><th scope="col">Action</th></tr></thead>
+      <thead><tr><th scope="col">Slot</th><th scope="col">Channel</th><th scope="col">State</th>
+        <th scope="col"><div class="channel-slot-heading">Action<button id="readAllChannelSlots" type="button" title="Read and import all slots on this radio">Read All</button></div></th>
+      </tr></thead>
       <tbody id="channelSlotRows"></tbody>
     </table>
   </article>
@@ -1759,7 +1772,7 @@ function readOverview(id,{background=false,resume=false}={}){
   return read;
 }
 function channelActionsLocked(){
-  return operatorIsWorking(activeRadio)||Boolean(pendingChannelChange)||((busy||chatBusy)&&!automaticRadioRead);
+  return operatorIsWorking(activeRadio)||libraryBusyFor(activeRadio)||Boolean(pendingChannelChange)||((busy||chatBusy)&&!automaticRadioRead);
 }
 function updateChannelActionButtons(){
   const locked=channelActionsLocked();
@@ -1768,9 +1781,9 @@ function updateChannelActionButtons(){
   updateDisconnectButton();
 }
 function disconnectUnavailable(id){
-  return !id||radioPaused(id)||operatorIsWorking(id)
+  return !id||radioPaused(id)||operatorIsWorking(id)||libraryBusyFor(id)
     ||meshtasticDeviceRequests.has(radioEndpoint(id))
-    ||(id===activeRadio&&(channelActionsLocked()||libraryWorking||loraWorking));
+    ||(id===activeRadio&&(channelActionsLocked()||loraWorking));
 }
 function updateDisconnectButton(){
   $('disconnect').disabled=disconnectUnavailable(activeRadio);
@@ -1800,7 +1813,7 @@ async function disconnectRadio(id){
   }
 }
 function pauseBackgroundRadioReads(){
-  return Boolean(pendingChannelChange)||libraryWorking||loraWorking||(selected==='Messages'&&$('channelAdd').open);
+  return Boolean(pendingChannelChange)||Boolean(libraryTaskRadio)||loraWorking||(selected==='Messages'&&$('channelAdd').open);
 }
 function startQueuedChannelChange(){
   if(!pendingChannelChange?.confirmed||busy||chatBusy||operatorIsWorking(activeRadio))return;
@@ -2041,9 +2054,10 @@ function renderEmptySlots(){
   status.hidden=slots.length>0;
   status.textContent=inbox.channelScanComplete?'No empty slots.':'Import channels and contacts to check empty slots.';
 }
-function chatRequest(action,args={},confirm=false){return api('/api/action',{action,args,confirm});}
+function chatRequest(action,args={},confirm=false,radio=activeRadio){return api('/api/action',{action,args,confirm},radio);}
 const channelLibraries=new Map();
-let libraryWorking=false,libraryRadio='',libraryPlacement=null;
+let libraryTaskRadio='',libraryRadio='',libraryPlacement=null;
+function libraryBusyFor(id){return Boolean(libraryTaskRadio)&&radioEndpoint(id)===radioEndpoint(libraryTaskRadio);}
 function channelLibraryFor(id){
   return channelLibraries.get(id)||{capacity:null,slots:{},saved:[]};
 }
@@ -2074,17 +2088,17 @@ function libraryBadge(row,label,tone){
   badge.textContent=label;
   row.insertCell().append(badge);
 }
-function libraryButton(row,label,name,action){
+function libraryButton(actions,label,name,action){
   const button=document.createElement('button');
   button.type='button';
   button.textContent=label;
-  button.disabled=libraryWorking;
+  button.disabled=Boolean(libraryTaskRadio);
   button.setAttribute('aria-label',label+' '+name);
   button.onclick=action;
-  row.insertCell().append(button);
+  actions.append(button);
 }
 function librarySlotChoices(library,channel){
-  const slots=Object.entries(library.slots).filter(([,entry])=>entry.editable&&!entry.unverified);
+  const slots=Object.entries(library.slots).filter(([slot,entry])=>Number(slot)>0&&entry.editable&&!entry.unverified);
   const sameName=Object.entries(library.slots).filter(([,entry])=>!entry.unverified&&entry.name===channel.name);
   return slots.filter(([slot])=>!sameName.length||(sameName.length===1&&sameName[0][0]===slot))
     .sort((a,b)=>Number(Boolean(a[1].name))-Number(Boolean(b[1].name))||Number(a[0])-Number(b[0]));
@@ -2098,12 +2112,12 @@ function renderChannelLibrary(){
   const loaded=verified.filter(([,entry])=>entry.name);
   const unknown=capacity-verified.length;
   const checked=library.checked_at?new Date(library.checked_at).toLocaleTimeString():'';
-  $('scanChannelLibrary').disabled=libraryWorking||!id;
-  $('libraryAddForm').querySelector('button').disabled=libraryWorking||!id;
+  $('scanChannelLibrary').disabled=$('readAllChannelSlots').disabled=Boolean(libraryTaskRadio)||!id;
+  $('libraryAddForm').querySelector('button').disabled=Boolean(libraryTaskRadio)||!id;
   $('channelSlotSummary').textContent=capacity?[
     loaded.length+' of '+capacity+' slots verified loaded',
     unknown>0?unknown+' unverified':'',
-    checked?'Last slot scan '+checked:'Read slots to verify'
+    checked?'Last slot check '+checked:unknown>0?'Read slots to verify':'All slots verified'
   ].filter(Boolean).join(' · '):'Read & import channels to see which channels are loaded.';
   slots.replaceChildren();
   for(let slot=0;slot<capacity;slot++){
@@ -2114,12 +2128,23 @@ function renderChannelLibrary(){
     libraryCell(row,name||(verifiedSlot?'Empty':'—'));
     const state=!verifiedSlot?'Unverified':slot===0?'Primary':!entry.editable?'Read only':name?'Loaded':'Empty';
     libraryBadge(row,state,!verifiedSlot?'warning':name?'good':'neutral');
-    if(verifiedSlot&&entry.editable&&entry.id){
-      libraryButton(row,'Unload',name+' from slot '+slot,()=>{
-        if(!confirm('Unload '+name+' from slot '+slot+'? Its configuration and history will stay saved.'))return;
-        runChannelLibrary(()=>chatRequest('unload_library_channel',{slot,expected:entry.id},true),name+' unloaded from slot '+slot+'.');
+    const actions=document.createElement('span');
+    actions.className='channel-slot-actions';
+    row.insertCell().append(actions);
+    if(!verifiedSlot){
+      libraryButton(actions,'Read slot',String(slot),()=>runChannelLibrary(radio=>chatRequest('read_library_slot',{slot},false,radio),
+        'Slot '+slot+' read.','Reading slot '+slot+'…'));
+    }else if(slot===0){
+      const protectedLabel=document.createElement('small');
+      protectedLabel.textContent='Protected';
+      actions.append(protectedLabel);
+    }else if(entry.editable&&(!name||entry.id)){
+      libraryButton(actions,name?'Swap':'Add',name?name+' in slot '+slot:'channel to slot '+slot,()=>openLibrarySlot(slot,entry));
+      if(name)libraryButton(actions,'Remove',name+' from slot '+slot,()=>{
+        if(!confirm('Remove '+name+' from slot '+slot+' on '+radioName(id)+'? Its configuration and history will stay saved.'))return;
+        runChannelLibrary(radio=>chatRequest('unload_library_channel',{slot,expected:entry.id},true,radio),name+' removed from slot '+slot+'.');
       });
-    }else libraryCell(row,'');
+    }
   }
   const knownIds=new Map();
   for(const [slot,entry] of loaded){
@@ -2140,9 +2165,10 @@ function renderChannelLibrary(){
     const inSlots=knownIds.get(channel.id);
     const location=inSlots?(inSlots.length===1?'Slot ':'Slots ')+inSlots.join(', '):'Saved';
     libraryBadge(row,location,inSlots?'good':'neutral');
+    const actions=row.insertCell();
     if(!inSlots&&librarySlotChoices(library,channel).length){
-      libraryButton(row,'Load…',channel.name,()=>openLibraryPlacement(channel));
-    }else libraryCell(row,'');
+      libraryButton(actions,'Load…',channel.name,()=>openLibraryPlacement(channel));
+    }
   }
   if(!saved.rows.length){
     libraryCell(saved.insertRow(),query?'No matching channels.':'No channels saved yet.').colSpan=3;
@@ -2150,7 +2176,7 @@ function renderChannelLibrary(){
 }
 async function readChannelLibrary(){
   const id=activeRadio;
-  if(!id||libraryWorking)return;
+  if(!id||libraryBusyFor(id))return;
   try{
     rememberChannelLibrary(id,await api('/api/channel-library',undefined,id));
   }catch(error){
@@ -2165,7 +2191,7 @@ function showChannelLibrary(){
     $('libraryAdd').open=false;
     channelLibraryNotice('');
   }
-  $('libraryKeyHint').textContent=meshcoreMode()?'Leave the key blank for a MeshCore #hashtag channel.':'Enter the channel’s Base64 or hexadecimal key.';
+  $('libraryKeyHint').textContent=libraryKeyHint();
   renderChannelLibrary();
   readChannelLibrary();
 }
@@ -2175,19 +2201,24 @@ function channelLibraryNotice(message,error=false){
   notice.className='channel-manager-status '+(error?'error':'muted');
 }
 async function runChannelLibrary(work,success,activity='Working with the radio…'){
-  if(libraryWorking)return;
+  if(libraryTaskRadio)return;
   const id=activeRadio;
-  libraryWorking=true;
+  libraryTaskRadio=id;
   channelLibraryNotice(activity);
+  updateChannelActionButtons();
   renderChannelLibrary();
   try{
-    const library=await work();
+    const library=await work(id);
     rememberChannelLibrary(id,library);
     if(id===activeRadio)channelLibraryNotice(typeof success==='function'?success(library):success);
+    return {ok:true};
   }catch(error){
-    if(id===activeRadio)channelLibraryNotice(libraryError(error),true);
+    const message=libraryError(error);
+    if(id===activeRadio)channelLibraryNotice(message,true);
+    return {ok:false,message};
   }finally{
-    libraryWorking=false;
+    libraryTaskRadio='';
+    updateChannelActionButtons();
     renderChannelLibrary();
     await readChannelLibrary();
     refreshSharedDashboard();
@@ -2195,34 +2226,125 @@ async function runChannelLibrary(work,success,activity='Working with the radio�
   }
 }
 const libraryDialog=$('libraryPlacement');
+const librarySlotPicker=$('librarySlotPicker'),librarySavedPicker=$('librarySavedPicker');
+const libraryNewName=$('libraryNewName'),libraryNewKey=$('libraryNewKey');
+const libraryPlacementStatus=$('libraryPlacementStatus');
+let libraryPlacementSubmitting=false;
+function libraryKeyHint(){
+  return meshcoreMode()?'Leave the key blank for a MeshCore #hashtag channel.':'Enter the channel’s Base64 or hexadecimal key.';
+}
+function showLibraryPlacement(){
+  libraryNewName.value=libraryNewKey.value='';
+  setLibraryKeyVisible(false);
+  $('libraryNewKeyHint').textContent=libraryKeyHint();
+  libraryPlacementStatus.textContent='';
+  updateLibraryPlacement();
+  libraryDialog.showModal();
+}
 function openLibraryPlacement(channel){
-  const library=channelLibraryFor(activeRadio),picker=$('librarySlotPicker');
+  const library=channelLibraryFor(activeRadio);
   const choices=librarySlotChoices(library,channel);
   if(!choices.length)return;
   libraryPlacement={radio:activeRadio,channel,slots:new Map(choices)};
   $('libraryPlacementTitle').textContent='Load '+channel.name;
-  picker.replaceChildren(...choices.map(([slot,entry])=>new Option('Slot '+slot+' · '+(entry.name||'Empty'),slot)));
-  updateLibraryPlacement();
-  libraryDialog.showModal();
+  librarySlotPicker.replaceChildren(...choices.map(([slot,entry])=>new Option('Slot '+slot+' · '+(entry.name||'Empty'),slot)));
+  showLibraryPlacement();
+}
+function openLibrarySlot(slot,entry){
+  const library=channelLibraryFor(activeRadio);
+  const channels=library.saved.filter(channel=>channel.id!==entry.id&&librarySlotChoices(library,channel).some(([index])=>Number(index)===slot));
+  libraryPlacement={radio:activeRadio,slot,entry,channels};
+  $('libraryPlacementTitle').textContent=(entry.name?'Swap':'Add')+' channel in slot '+slot;
+  const counts=new Map();
+  for(const channel of channels)counts.set(channel.name,(counts.get(channel.name)||0)+1);
+  librarySavedPicker.replaceChildren(new Option('Choose a channel',''),...channels.map(channel=>
+    new Option(channel.name+(counts.get(channel.name)>1?' · '+channel.id.slice(0,6):''),channel.id)),new Option('New channel','new'));
+  librarySavedPicker.value=channels.length?'':'new';
+  showLibraryPlacement();
 }
 function updateLibraryPlacement(){
-  const entry=libraryPlacement.slots.get($('librarySlotPicker').value);
-  $('libraryPlacementHint').textContent=entry?.name?'Swap out '+entry.name+'. It stays in Saved channels.':'Load the saved configuration into this empty slot.';
-  $('placeLibraryChannel').textContent=entry?.name?'Swap channel':'Load channel';
+  if(!libraryPlacement)return;
+  const direct=libraryPlacement.slot!==undefined;
+  const entry=direct?libraryPlacement.entry:libraryPlacement.slots.get(librarySlotPicker.value);
+  const creating=direct&&librarySavedPicker.value==='new';
+  $('librarySlotChoice').hidden=direct;
+  librarySlotPicker.disabled=direct||libraryPlacementSubmitting;
+  $('librarySavedChoice').hidden=!direct;
+  librarySavedPicker.disabled=!direct||libraryPlacementSubmitting;
+  $('libraryNewChannel').hidden=!creating;
+  libraryNewName.required=creating;
+  libraryNewName.disabled=libraryNewKey.disabled=!creating||libraryPlacementSubmitting;
+  $('generateLibraryKey').disabled=libraryPlacementSubmitting||meshcoreMode()&&libraryNewName.value.trim().startsWith('#');
+  $('showLibraryKey').disabled=libraryPlacementSubmitting;
+  $('libraryPlacementHint').textContent=entry?.name?'Replace '+entry.name+'. Its configuration and history stay saved.':'';
+  $('closeLibraryPlacement').disabled=libraryPlacementSubmitting;
+  const button=$('placeLibraryChannel');
+  button.textContent=entry?.name?'Swap channel':direct?'Add channel':'Load channel';
+  button.disabled=libraryPlacementSubmitting||Boolean(libraryPlacement.stale)||direct&&!librarySavedPicker.value;
 }
-$('librarySlotPicker').onchange=updateLibraryPlacement;
-$('closeLibraryPlacement').onclick=()=>libraryDialog.close();
-$('libraryPlacementForm').onsubmit=event=>{
-  event.preventDefault();
-  if(libraryPlacement?.radio!==activeRadio)return;
-  const {channel}=libraryPlacement,slot=Number($('librarySlotPicker').value);
-  const entry=libraryPlacement.slots.get(String(slot));
-  if(!entry?.editable||entry.unverified)return;
-  libraryDialog.close();
-  runChannelLibrary(()=>chatRequest('load_library_channel',{slot,expected:entry.id||'',channel_id:channel.id},true),
-    channel.name+' loaded into slot '+slot+'.');
+function setLibraryKeyVisible(visible){
+  libraryNewKey.type=visible?'text':'password';
+  $('showLibraryKey').textContent=visible?'Hide key':'Show key';
+  $('showLibraryKey').setAttribute('aria-pressed',String(visible));
+}
+librarySlotPicker.onchange=librarySavedPicker.onchange=updateLibraryPlacement;
+libraryNewName.oninput=updateLibraryPlacement;
+$('generateLibraryKey').onclick=()=>{
+  libraryNewKey.value=createChannelKey(meshcoreMode());
+  setLibraryKeyVisible(true);
+  libraryNewKey.focus();
+  libraryNewKey.select();
 };
-$('scanChannelLibrary').onclick=()=>runChannelLibrary(()=>chatRequest('scan_channel_library'),library=>{
+$('showLibraryKey').onclick=()=>setLibraryKeyVisible(libraryNewKey.type==='password');
+$('closeLibraryPlacement').onclick=()=>libraryDialog.close();
+libraryDialog.addEventListener('cancel',event=>{if(libraryPlacementSubmitting)event.preventDefault();});
+libraryDialog.addEventListener('close',()=>{libraryNewKey.value='';});
+function libraryPlacementIsCurrent(radio,slot,entry){
+  const current=channelLibraryFor(radio).slots[slot];
+  return current?.editable&&!current.unverified&&current.id===entry.id&&current.name===entry.name;
+}
+function libraryPlacementNeedsReview(message){
+  libraryPlacement.stale=true;
+  libraryPlacementStatus.className='error';
+  libraryPlacementStatus.textContent=[message,'Close this dialog and review the slot before trying again.'].filter(Boolean).join(' ');
+  updateLibraryPlacement();
+}
+$('libraryPlacementForm').onsubmit=async event=>{
+  event.preventDefault();
+  if(libraryTaskRadio||libraryPlacement?.radio!==activeRadio)return;
+  const placement=libraryPlacement,direct=placement.slot!==undefined;
+  const slot=direct?placement.slot:Number(librarySlotPicker.value);
+  const entry=direct?placement.entry:placement.slots.get(String(slot));
+  if(!entry?.editable||entry.unverified)return;
+  if(!libraryPlacementIsCurrent(placement.radio,slot,entry))return libraryPlacementNeedsReview('The slot changed.');
+  const creating=direct&&librarySavedPicker.value==='new';
+  const channel=direct?placement.channels.find(item=>item.id===librarySavedPicker.value):placement.channel;
+  if(!creating&&!channel)return;
+  const name=creating?libraryNewName.value.trim():channel.name,key=libraryNewKey.value.trim();
+  libraryPlacementSubmitting=true;
+  libraryPlacementStatus.className='muted';
+  libraryPlacementStatus.textContent='Saving and verifying slot '+slot+'…';
+  updateLibraryPlacement();
+  const result=await runChannelLibrary(async radio=>{
+    let channelId=channel?.id;
+    if(creating){
+      const saved=await api('/api/dashboard-state',{op:'save_library_channel',radio,name,key});
+      rememberChannelLibrary(radio,saved);
+      channelId=saved.saved_id;
+      if(!channelId)throw Error('The channel was saved. Use Load next to it in Saved channels.');
+    }
+    return chatRequest('load_library_channel',{slot,expected:entry.id||'',channel_id:channelId},true,radio);
+  },name+' loaded into slot '+slot+'.');
+  libraryPlacementSubmitting=false;
+  updateLibraryPlacement();
+  if(result?.ok)libraryDialog.close();
+  else if(!libraryPlacementIsCurrent(placement.radio,slot,entry))libraryPlacementNeedsReview(result?.message);
+  else{
+    libraryPlacementStatus.className='error';
+    libraryPlacementStatus.textContent=result?.message||'Wait for the current radio operation to finish.';
+  }
+};
+$('scanChannelLibrary').onclick=$('readAllChannelSlots').onclick=()=>runChannelLibrary(radio=>chatRequest('scan_channel_library',{},false,radio),library=>{
   const unread=Math.max(0,library.capacity-Object.values(library.slots).filter(entry=>!entry.unverified).length);
   if(library.imported===undefined)return 'Radio slots read. '+library.saved.length+' channels in the library.';
   const count=library.imported??0;
@@ -3182,7 +3304,7 @@ function automaticInboxEnabled(id){
   return id===activeRadio?$('listen').checked:receiveFromAll();
 }
 function canReceiveAutomatically(id){
-  if(radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id)||meshtasticDeviceRequests.has(radioEndpoint(id)))return false;
+  if(radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id)||libraryBusyFor(id)||meshtasticDeviceRequests.has(radioEndpoint(id)))return false;
   return automaticInboxEnabled(id)&&(id!==activeRadio||!pauseBackgroundRadioReads());
 }
 function renderInboxPollNotice(){
@@ -3386,13 +3508,14 @@ function setChannelKeyVisible(visible){
 $('newChannelName').oninput=()=>{
   $('generateChannelKey').disabled=meshcoreMode()&&$('newChannelName').value.trim().startsWith('#');
 };
+function createChannelKey(core){
+  const bytes=crypto.getRandomValues(new Uint8Array(core?16:32));
+  return core?Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join(''):btoa(String.fromCharCode(...bytes));
+}
 $('generateChannelKey').onclick=()=>{
   const core=meshcoreMode();
   if(core&&$('newChannelName').value.trim().startsWith('#'))return;
-  const bytes=crypto.getRandomValues(new Uint8Array(core?16:32));
-  $('newChannelKey').value=core
-    ?Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('')
-    :btoa(String.fromCharCode(...bytes));
+  $('newChannelKey').value=createChannelKey(core);
   setChannelKeyVisible(true);
   $('newChannelKey').focus();
   $('newChannelKey').select();
@@ -3533,7 +3656,7 @@ document.addEventListener('visibilitychange',()=>{
 async function sendRadioMessage(id,thread,text){
   const history=inboxFor(id);
   if(!canSendTo(thread,history,id))throw Error('Choose a saved channel or contact to send to.');
-  if(libraryWorking&&libraryRadio===id)throw Error('Wait for the channel operation to finish before sending.');
+  if(libraryBusyFor(id))throw Error('Wait for the channel operation to finish before sending.');
   const [kind,key]=thread.split(':');
   const isChannel=kind==='channel';
   const limit=messageByteLimit(id,thread);
@@ -4087,7 +4210,7 @@ function applyDashboardState(state,initial=false){
   updateRadioTools();
 }
 function sharedDashboardBusy(){
-  return busy||chatBusy||libraryWorking||Boolean(pendingChannelChange)||operatorTasks.size>0||receivingRadios.size>0;
+  return busy||chatBusy||Boolean(libraryTaskRadio)||Boolean(pendingChannelChange)||operatorTasks.size>0||receivingRadios.size>0;
 }
 async function refreshSharedDashboard(){
   if(!sharedReady||sharedSyncing||sharedDashboardBusy())return;

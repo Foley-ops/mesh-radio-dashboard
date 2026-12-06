@@ -11,7 +11,7 @@ from meshtastic.protobuf import channel_pb2
 from meshtastic_radio import channel_key, channel_network_key
 
 
-ACTIONS = {"scan_channel_library", "load_library_channel", "unload_library_channel"}
+ACTIONS = {"scan_channel_library", "read_library_slot", "load_library_channel", "unload_library_channel"}
 
 
 def save_manual_channel(store, radio, name, secret):
@@ -30,8 +30,8 @@ def save_manual_channel(store, radio, name, secret):
             settings = bytes.fromhex(secret)
     else:
         settings = channel_pb2.ChannelSettings(name=name, psk=channel_key(secret)).SerializeToString(deterministic=True)
-    _, added = store.retain_channels(radio, {None: (name, settings)}, None if meshcore else channel_network_key)
-    return {**store.channel_library(radio), "imported": added}
+    ids, added = store.retain_channels(radio, {None: (name, settings)}, None if meshcore else channel_network_key)
+    return {**store.channel_library(radio), "imported": added, "saved_id": ids[None]}
 
 
 class ChannelLibrary:
@@ -87,6 +87,21 @@ class ChannelLibrary:
 
     async def state(self):
         return await asyncio.to_thread(self.store.channel_library, self.radio)
+
+    async def verify_slot(self, slot):
+        if type(slot) is not int or not 0 <= slot <= 255:
+            raise ValueError("Choose a channel slot from 0 to 255.")
+        capacity = await self.capacity()
+        if slot >= capacity:
+            raise ValueError(f"Choose a slot from 0 to {capacity - 1} on this radio.")
+        try:
+            entry, settings = await self.read(slot)
+        except (OSError, RuntimeError, TimeoutError):
+            await asyncio.to_thread(self.store.record_library_slots, self.radio, {slot: None}, capacity, partial=True)
+            raise RuntimeError(f"Could not verify slot {slot}. Check the radio connection and try Read slot again.") from None
+        await self.retain({slot: (entry, settings)})
+        await asyncio.to_thread(self.store.record_library_slots, self.radio, {slot: entry}, capacity, partial=True)
+        return await self.state()
 
     async def scan(self):
         capacity = await self.capacity()

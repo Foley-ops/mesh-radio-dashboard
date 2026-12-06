@@ -197,18 +197,22 @@ class DashboardStore:
                 or channel_id is not None and (entry or {}).get("id") != channel_id):
             raise ValueError("The channel in this slot changed. Refresh the channel list and choose a destination before sending.")
 
-    def record_library_slots(self, radio, slots, capacity=None, *, archived=None):
+    def record_library_slots(self, radio, slots, capacity=None, *, archived=None, partial=False):
+        """Record slot read-back without clearing other rows during a partial check."""
         def save(state, db):
             history = inbox_for(state, radio)
             recorded = history.setdefault("librarySlots", {})
             scopes = history.setdefault("channelScopes", {})
             if capacity is not None:
                 history["slotCapacity"] = capacity
-                history["libraryCheckedAt"] = int(time.time() * 1000)
                 for index in list(recorded):
-                    if int(index) >= capacity or int(index) not in slots:
+                    if int(index) >= capacity or (not partial and int(index) not in slots):
                         recorded.pop(index)
-                history["emptySlots"] = []
+                if partial:
+                    history["emptySlots"] = [slot for slot in history["emptySlots"] if slot < capacity]
+                else:
+                    history["libraryCheckedAt"] = int(time.time() * 1000)
+                    history["emptySlots"] = []
             for slot, entry in slots.items():
                 index = str(slot)
                 previous = recorded.pop(index, {})

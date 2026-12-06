@@ -195,14 +195,15 @@ are empty. The scan adds restorable channels to **Saved channels** and
 reports how many were already present. The same channel name and shared
 key are saved once per radio. The primary slot stays protected.
 
-- **Save a new channel** adds a configuration to the library without using
-  a slot.
-- **Unload** frees a secondary slot and keeps its configuration and saved
-  messages. Reloading the same channel restores those messages to its
-  conversation.
-- Choose **Load** beside a saved channel and pick an empty slot or replace
-  a loaded secondary channel. A swap keeps the outgoing channel in the
-  library. Read the slots again after changing channels from another app.
+- **Read slot** verifies one row before editing it. Use **Read All** at the
+  top of the **Action** column to verify every slot and import the channel
+  configurations into the library.
+- **Add** fills an empty secondary slot with a saved or new channel.
+- **Remove** frees a secondary slot and keeps its configuration and saved
+  messages. **Swap** replaces the channel with another saved configuration.
+  Reloading a saved channel restores its conversation.
+- Use **Save a new channel** to store a configuration for later. You can
+  also choose **Load** beside a saved channel and pick a destination slot.
 
 Each radio has its own library. The saved channel keys are stored in the
 dashboard database and its update backups, in the data folder listed under
