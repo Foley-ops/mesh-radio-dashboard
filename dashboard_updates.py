@@ -27,7 +27,7 @@ from dashboard_platform import DATA_DIR, DISTRIBUTION, LAUNCHER, RELEASE_TARGETS
 
 APP_DIR = Path(__file__).resolve().parent
 VERSION = (APP_DIR / "VERSION").read_text("ascii").strip()
-REPOSITORY = "Foley-ops/mesh-radio-dashboard"
+REPOSITORY = "rforesyth-alt/mesh-radio-dashboard"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 PACKAGE_NAME = "Mesh Radio Dashboard"

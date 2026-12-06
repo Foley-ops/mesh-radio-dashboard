@@ -7,7 +7,7 @@ your computer and opens in your browser.
 ## Download
 
 Get the file for your computer from the
-[latest release](https://github.com/Foley-ops/mesh-radio-dashboard/releases/latest).
+[latest release](https://github.com/rforesyth-alt/mesh-radio-dashboard/releases/latest).
 You don't need the source code unless you run the dashboard in Docker. Each
 download includes its own Python runtime and radio libraries, and works
 offline once extracted.
@@ -86,7 +86,7 @@ can't pass USB or Bluetooth radios into containers, so use the downloads
 there.
 
 1. Download **Source code (tar.gz)** from the
-   [latest release](https://github.com/Foley-ops/mesh-radio-dashboard/releases/latest),
+   [latest release](https://github.com/rforesyth-alt/mesh-radio-dashboard/releases/latest),
    extract it, and in the extracted folder copy `.env.example` to `.env`.
 2. In `.env`, uncomment the `COMPOSE_FILE` line for your radios. For USB, also
    set `MESH_SERIAL_DEVICE` to the port on the host, such as
