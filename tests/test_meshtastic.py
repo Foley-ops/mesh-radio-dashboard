@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from base64 import urlsafe_b64encode
 import asyncio
+import sys
 import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 import support  # noqa: F401
 import meshtastic_radio
+from meshtastic import publishingThread
 from meshtastic_radio import MeshtasticRadio, channel_key, received_hops
+from pubsub import pub
 
 LOCAL = 0x1234
 
@@ -148,13 +152,13 @@ class BluetoothCloseTest(unittest.TestCase):
         return not thread.is_alive()
 
     def test_disconnect_does_not_deadlock(self):
-        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        interface, client = self.connected(meshtastic_radio.DashboardBLEInterface)
         self.assertTrue(self.finishes(interface.close), "close() deadlocked on the Bluetooth thread")
         self.assertIsNone(interface.client)
         self.assertFalse(client._eventThread.is_alive())
 
     def test_link_dropped_by_the_radio_is_closed_on_another_thread(self):
-        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        interface, client = self.connected(meshtastic_radio.DashboardBLEInterface)
 
         async def radio_dropped():
             interface.close()
@@ -167,7 +171,8 @@ class BluetoothCloseTest(unittest.TestCase):
         self.assertIsNone(interface.client)
 
     def test_failed_close_can_be_retried(self):
-        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        interface, client = self.connected(meshtastic_radio.DashboardBLEInterface)
+        client.bleak_client.is_connected = True  # The system still holds the link.
         with mock.patch("meshtastic.ble_interface.BLEInterface.close", side_effect=OSError("link busy")):
             with self.assertRaises(OSError):
                 interface.close()
@@ -186,7 +191,7 @@ class BluetoothCloseTest(unittest.TestCase):
                 closed.append(self.link)
 
         with self.assertRaises(TimeoutError):
-            meshtastic_radio.open_interface(Interface, address="x")
+            meshtastic_radio.open_interface(Interface, lambda interface: None, address="x")
         self.assertEqual(closed, ["open"])
 
     def test_radio_not_advertising_gets_a_plain_message(self):
@@ -199,7 +204,7 @@ class BluetoothCloseTest(unittest.TestCase):
         self.assertNotIn("--ble-scan", str(caught.exception))
 
     def test_dropped_link_reports_disconnected_at_once(self):
-        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        interface, client = self.connected(meshtastic_radio.DashboardBLEInterface)
         interface.isConnected.set()
         cleaning, release = threading.Event(), threading.Event()
 
@@ -220,7 +225,7 @@ class BluetoothCloseTest(unittest.TestCase):
         client.close()
 
     def test_second_close_waits_for_the_first(self):
-        interface, client = self.connected(meshtastic_radio.bluetooth_interface())
+        interface, client = self.connected(meshtastic_radio.DashboardBLEInterface)
         cleaning, release = threading.Event(), threading.Event()
         calls = []
 
@@ -263,7 +268,7 @@ class BluetoothCloseTest(unittest.TestCase):
 
         with mock.patch("meshtastic.ble_interface.BLEInterface.__init__", setup_fails_after_connecting), \
                 self.assertRaises(TimeoutError):
-            meshtastic_radio.open_interface(meshtastic_radio.bluetooth_interface(),
+            meshtastic_radio.open_interface(meshtastic_radio.DashboardBLEInterface, lambda interface: None,
                                             address="AA:BB:CC:DD:EE:FF", timeout=20)
         self.assertTrue(self.finishes(made["client"]._eventThread.join), "The half-built link stayed open")
 
@@ -274,13 +279,17 @@ class BluetoothGoodbyeTest(unittest.TestCase):
     def connected(self):
         from bleak.exc import BleakError
         from meshtastic.ble_interface import BLEClient
-        interface_class = meshtastic_radio.bluetooth_interface()
+        interface_class = meshtastic_radio.DashboardBLEInterface
         interface = interface_class.__new__(interface_class)
         client = BLEClient()  # Starts the library's real event loop thread, without a radio.
         self.writes, self.link_up = [], True
         test = self
 
         class Link:
+            @property
+            def is_connected(self):
+                return test.link_up
+
             async def write_gatt_char(self, uuid, data, response=True):
                 if not test.link_up:
                     # What bleak raises on macOS once the link is gone and its services are cleared.
@@ -322,6 +331,405 @@ class BluetoothGoodbyeTest(unittest.TestCase):
             self.wait_for_cleanup()
         self.assertEqual(self.writes, [])
         self.assertIsNone(interface.client)
+
+    def test_goodbye_that_fails_logs_no_error(self):
+        from bleak.exc import BleakError
+        interface, client = self.connected()
+
+        async def link_drops_meanwhile(*args, **kwargs):
+            raise BleakError("disconnected")
+
+        client.bleak_client.write_gatt_char = link_drops_meanwhile
+        with self.assertNoLogs("meshtastic", level="ERROR"):
+            interface.close()
+            self.wait_for_cleanup()
+        self.assertIsNone(interface.client)
+
+
+class BluetoothConnectTest(unittest.TestCase):
+    """The radio is found and connected as the library does it, which is what works on macOS."""
+
+    ADDRESS = "A59352A5-5136-A15A-2293-D8FD6529DB2F"
+
+    def test_connect_uses_the_address_on_the_new_clients_own_loop(self):
+        from bleak.backends.device import BLEDevice
+        made = []
+
+        class Bleak:
+            """Stands in for bleak's BleakClient, without Bluetooth."""
+
+            def __init__(self, target, **options):
+                self.target, self.loops = target, []
+                made.append(self)
+
+            async def connect(self, **options):
+                self.loops.append(asyncio.get_running_loop())
+
+        async def scan(**options):
+            return {}
+
+        # On macOS a device found by a scan belongs to the scanning client's loop. Connecting with it from another
+        # client fails, and the link it starts stays up with nothing to close it.
+        found = BLEDevice(self.ADDRESS, "Meshtastic_1234", details=object())
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        interface._setup_deadline = time.monotonic() + 30
+        with mock.patch("meshtastic.ble_interface.BLEInterface.scan", return_value=[found]), \
+                mock.patch("meshtastic.ble_interface.BleakClient", Bleak), \
+                mock.patch.object(meshtastic_radio.BleakScanner, "discover", scan):
+            client = interface.connect(self.ADDRESS)
+        self.addCleanup(client.close)
+        self.assertIsInstance(client, meshtastic_radio.DashboardBLEClient)
+        self.assertIs(interface.client, client)
+        [bleak] = made
+        self.assertNotIsInstance(bleak.target, BLEDevice, "Connect by address, not with another client's device")
+        self.assertEqual(bleak.target, self.ADDRESS)
+        self.assertEqual(bleak.loops, [client._eventLoop], "Connect on the new client's own loop")
+
+    def test_radio_not_found_by_the_scan_gets_a_plain_message(self):
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        with mock.patch("meshtastic.ble_interface.BLEInterface.scan", return_value=[]), \
+                self.assertRaises(interface.BLEError) as caught:
+            interface.connect(self.ADDRESS)
+        self.assertIn("isn't advertising", meshtastic_radio.connection_problem("ble", self.ADDRESS, caught.exception))
+
+    def test_connecting_may_outlast_a_read_but_not_setup(self):
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=time.monotonic() + 1)
+        self.addCleanup(client.close)
+        waited = []
+
+        class Bleak:
+            async def connect(self, timeout=30, **options):
+                async with asyncio.timeout(timeout):  # bleak's own time limit, which it applies to each step
+                    await asyncio.sleep(30)  # bleak scans for the address first, which can take a while.
+
+        client.bleak_client = Bleak()
+        with mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 0.1), \
+                mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.1), self.assertRaises(TimeoutError):
+            started = time.monotonic()
+            try:
+                client.connect()
+            finally:
+                waited.append(time.monotonic() - started)
+        self.assertGreater(waited[0], 0.3, "Connecting has more time than a single read or write")
+        self.assertLess(waited[0], 2, "Connecting ends with the setup deadline")
+
+    def assert_setup_deadline_withdraws_the_request(self, bleak, calls):
+        # Cancelled from outside, bleak's macOS backend doesn't withdraw its connection request. When the radio comes
+        # back in range the system links it with nothing to close the link, and it stops advertising for every retry.
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=time.monotonic() + 1)
+        self.addCleanup(client.close)
+        client.bleak_client = bleak
+        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2), self.assertRaises(TimeoutError):
+            client.connect()
+        self.assertEqual(calls, ["connect", "withdraw the request"], "bleak's own time limit must end the connect")
+
+    def test_setup_deadline_lets_bleak_withdraw_its_connection_request(self):
+        calls = []
+
+        class Bleak:
+            """Ends like bleak: its own time limit withdraws the system's request, a cancel from outside doesn't."""
+
+            async def connect(self, timeout=30, **options):  # 30 s is bleak's default.
+                calls.append("connect")
+                try:
+                    async with asyncio.timeout(timeout):
+                        await asyncio.sleep(3600)  # The radio never answers.
+                except TimeoutError:
+                    calls.append("withdraw the request")
+                    raise
+
+        self.assert_setup_deadline_withdraws_the_request(Bleak(), calls)
+
+    @unittest.skipUnless(sys.platform == "darwin", "bleak's CoreBluetooth backend runs on macOS")
+    def test_setup_deadline_withdraws_the_corebluetooth_connection_request(self):
+        from bleak.backends.corebluetooth.CentralManagerDelegate import CentralManagerDelegate
+        calls = []
+        radio = SimpleNamespace(identifier=lambda: "radio")
+
+        class Central:
+            """Stands in for the system's Bluetooth manager, so nothing reaches Bluetooth."""
+
+            def connectPeripheral_options_(self, peripheral, options):
+                calls.append("connect")  # The radio never answers.
+
+            def cancelPeripheralConnection_(self, peripheral):
+                calls.append("withdraw the request")
+                manager.event_loop.call_soon(manager._disconnect_futures[peripheral.identifier()].set_result, None)
+
+        manager = SimpleNamespace(central_manager=Central(), _disconnect_callbacks={}, _connect_futures={},
+                                  _disconnect_futures={})
+
+        class Bleak:
+            async def connect(self, timeout=30, **options):
+                # bleak's own macOS connect, called with the time limit the client was given.
+                manager.event_loop = asyncio.get_running_loop()
+                await CentralManagerDelegate.connect(manager, radio, lambda: None, timeout=timeout)
+
+        self.assert_setup_deadline_withdraws_the_request(Bleak(), calls)
+
+
+class BluetoothTimeLimitTest(unittest.TestCase):
+    def test_operations_are_bounded(self):
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        self.addCleanup(client.close)
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            client.async_await(asyncio.sleep(30), timeout=0.2)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_reader_never_waits_forever_on_a_stopped_loop(self):
+        # Closing right as setup finishes can stop the client's loop while the receive thread waits for a read there.
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+
+        class Link:
+            async def read_gatt_char(self, *args, **kwargs):
+                await asyncio.sleep(3600)  # Never answers: its loop stops first.
+
+        client.bleak_client = Link()
+        outcome = []
+
+        def read():
+            try:
+                client.read_gatt_char("2c55e69e-4993-11ed-b878-0242ac120002")
+            except Exception as error:
+                outcome.append(error)
+
+        with self.assertNoLogs("concurrent.futures", level="ERROR"):
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+            time.sleep(0.1)
+            client.close()
+            reader.join(1)
+        self.assertFalse(reader.is_alive(), "The reader still waits on the stopped loop")
+        self.assertIsInstance(outcome[0], Exception)
+        self.assertEqual(asyncio.all_tasks(client._eventLoop), set(), "Work left waiting logs an error once freed")
+
+    def test_read_queued_as_the_loop_stops_ends_with_its_time_limit(self):
+        # A read the receive thread asks for just as close() stops the loop is never started. Its time limit ends the
+        # wait, and nothing asks the closed loop to cancel it, which would log an error.
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        busy = threading.Event()
+        client._eventLoop.call_soon_threadsafe(busy.wait, 5)  # Hold the loop so the read queues behind it.
+
+        class Link:
+            async def read_gatt_char(self, *args, **kwargs):
+                return b""
+
+        client.bleak_client = Link()
+        outcome = []
+
+        def read():
+            try:
+                client.read_gatt_char("2c55e69e-4993-11ed-b878-0242ac120002")
+            except Exception as error:
+                outcome.append(error)
+
+        with mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 0.5), \
+                self.assertNoLogs("concurrent.futures", level="ERROR"):
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+            time.sleep(0.1)
+            client._eventLoop.call_soon_threadsafe(client._eventLoop.stop)
+            busy.set()
+            client._eventThread.join(2)
+            reader.join(2)
+        self.assertFalse(reader.is_alive())
+        self.assertIsInstance(outcome[0], TimeoutError)
+        for task in asyncio.all_tasks(client._eventLoop):
+            task._log_destroy_pending = False  # This test leaves it on the closed loop on purpose.
+
+    def test_cleanup_after_the_setup_deadline_still_disconnects(self):
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=time.monotonic() - 1)  # Setup ran out of time.
+        disconnected = []
+
+        class Link:
+            is_connected = True
+
+            async def disconnect(self):
+                disconnected.append(True)
+
+        client.bleak_client = Link()
+        interface.client, interface._want_receive, interface._receiveThread = client, False, None
+        interface.isConnected = threading.Event()
+        interface.heartbeatTimer, interface.noProto, interface.queue = None, True, {}
+        interface.close()
+        self.assertEqual(disconnected, [True])
+        self.assertIsNone(interface.client)
+        self.assertFalse(client._eventThread.is_alive())
+
+    def test_receive_thread_ending_reports_the_link_down_without_a_goodbye(self):
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        writes = []
+
+        class Link:
+            is_connected = True
+
+            async def write_gatt_char(self, *args, **kwargs):
+                writes.append(args)
+
+            async def disconnect(self):
+                pass
+
+        client.bleak_client = Link()
+        interface.client, interface.isConnected = client, threading.Event()
+        interface.isConnected.set()
+        interface.heartbeatTimer, interface.noProto, interface.queue = None, False, {}
+        interface._want_receive = True
+
+        def receive_fails():
+            raise OSError("read failed")
+
+        with mock.patch("meshtastic.ble_interface.BLEInterface._receiveFromRadioImpl", side_effect=receive_fails):
+            interface._receiveThread = threading.Thread(target=interface._receiveFromRadioImpl, name="BLEReceive",
+                                                        daemon=True)
+            interface._receiveThread.start()
+            interface._receiveThread.join(2)
+        self.assertFalse(interface.isConnected.is_set())
+        for thread in [t for t in threading.enumerate() if t.name == "BLEClose"]:
+            thread.join(5)
+        self.assertIsNone(interface.client)
+        self.assertEqual(writes, [], "No goodbye after the link stopped")
+
+    def closing(self, link):
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        client.bleak_client = link
+        interface.client, interface._want_receive, interface._receiveThread = client, False, None
+        interface.isConnected = threading.Event()
+        interface.isConnected.set()
+        interface.heartbeatTimer, interface.noProto, interface.queue = None, True, {}
+        return interface, client
+
+    @staticmethod
+    def wait_for_cleanup():
+        for thread in [thread for thread in threading.enumerate() if thread.name == "BLEClose"]:
+            thread.join(5)
+
+    def test_disconnect_that_outlasts_cleanup_still_releases_the_client(self):
+        # BlueZ can take up to 10 s to confirm a disconnect. Once bleak stops waiting it reports the link down, so
+        # nothing is left to wait for.
+        class Link:
+            is_connected = True
+
+            async def disconnect(self):
+                try:
+                    await asyncio.sleep(10)  # The system is slow to confirm.
+                finally:
+                    self.is_connected = False  # Like bleak's BlueZ backend when its wait is cut short.
+
+        interface, client = self.closing(Link())
+        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2):
+            interface.close()
+        self.assertIsNone(interface.client)
+        self.assertFalse(client._eventThread.is_alive(), "The client's loop thread was left running")
+        self.assertFalse(interface.isConnected.is_set())
+
+    def test_slow_disconnect_after_a_drop_prints_no_traceback_and_finishes_when_reported(self):
+        # The system still holds the link after bleak stops waiting, as macOS can. Its later report finishes the close.
+        class Link:
+            is_connected = True
+
+            async def disconnect(self):
+                if self.is_connected:
+                    await asyncio.sleep(10)  # The system is slow to confirm.
+
+        link = Link()
+        interface, client = self.closing(link)
+
+        async def dropped():
+            interface.close()  # bleak's disconnect callback, on the client's own thread
+
+        with mock.patch.object(meshtastic_radio, "BLE_CLEANUP_TIMEOUT", 0.2), \
+                mock.patch.object(threading, "excepthook") as unhandled:
+            client.async_run(dropped()).result(5)
+            self.wait_for_cleanup()
+            unhandled.assert_not_called()
+            self.assertIs(interface.client, client, "The link is still up, so keep the loop that will hear of it")
+            link.is_connected = False
+            client.async_run(dropped()).result(5)  # The system reports the disconnect.
+            self.wait_for_cleanup()
+            unhandled.assert_not_called()
+        self.assertIsNone(interface.client)
+        self.assertFalse(client._eventThread.is_alive())
+
+    def test_write_that_runs_out_of_time_gets_a_plain_message(self):
+        from meshtastic.protobuf import mesh_pb2
+        interface = meshtastic_radio.DashboardBLEInterface.__new__(meshtastic_radio.DashboardBLEInterface)
+        client = interface.client = meshtastic_radio.DashboardBLEClient(setup_deadline=None)
+        self.addCleanup(client.close)
+
+        class Link:
+            async def write_gatt_char(self, *args, **kwargs):
+                await asyncio.sleep(3600)  # The radio never confirms the write.
+
+        client.bleak_client = Link()
+        with mock.patch.object(meshtastic_radio, "BLE_IO_TIMEOUT", 0.2), \
+                self.assertRaises(interface.BLEError) as caught:
+            interface._sendToRadioImpl(mesh_pb2.ToRadio(disconnect=True))
+        self.assertNotIn("user group", str(caught.exception), "The library's hint is about Linux permissions")
+        self.assertIn("Bluetooth range", str(caught.exception))
+
+
+class SetupTextsTest(unittest.TestCase):
+    """Texts the library hands over while the radio connects or closes are saved too."""
+
+    def test_texts_during_setup_are_saved_on_arrival(self):
+        saved = []
+
+        class Interface:
+            def __init__(self, devPath, timeout):
+                self.myInfo = SimpleNamespace(my_node_num=LOCAL)
+                self.nodes = {}
+                self.isConnected = threading.Event()
+                self.isConnected.set()
+                # The library publishes texts queued on the radio while it connects.
+                pub.sendMessage("meshtastic.receive.text", interface=self,
+                                packet={"from": 0xABCD, "fromId": "!0000abcd", "to": LOCAL, "decoded": {"text": "early"}})
+
+            def close(self):
+                pass
+
+        with mock.patch("meshtastic.serial_interface.SerialInterface", Interface):
+            device = MeshtasticRadio("usb", "/dev/ttyACM0", lambda m: saved.append(m) or m)
+        self.assertEqual([m["data"]["text"] for m in saved], ["early"])
+        device.close()
+
+    def test_close_saves_texts_already_handed_to_the_publisher(self):
+        saved = []
+
+        class Interface:
+            def __init__(self, devPath, timeout):
+                self.myInfo = SimpleNamespace(my_node_num=LOCAL)
+                self.nodes = {}
+                self.isConnected = threading.Event()
+
+            def close(self):
+                gate = threading.Event()
+                publishingThread.queueWork(gate.wait)  # The publisher is busy with earlier work.
+                publishingThread.queueWork(lambda: pub.sendMessage(
+                    "meshtastic.receive.text", interface=self,
+                    packet={"from": 0xABCD, "fromId": "!0000abcd", "to": LOCAL, "decoded": {"text": "last"}}))
+                threading.Timer(0.2, gate.set).start()
+
+        with mock.patch("meshtastic.serial_interface.SerialInterface", Interface):
+            device = MeshtasticRadio("usb", "/dev/ttyACM0", lambda m: saved.append(m) or m)
+        device.close()
+        self.assertEqual([m["data"]["text"] for m in saved], ["last"])
+
+    def test_text_before_the_node_id_waits_in_line_unsaved(self):
+        saved = []
+        device = radio(lambda m: saved.append(m) or {**m, "saved_message": {}})
+        device.interface.myInfo = None
+        device.receive(text_packet(to=LOCAL), device.interface)
+        device.interface.localNode, device.interface.getMyNodeInfo = None, lambda: {}
+        self.assertEqual(device.run("get_msg")["event"], "no_more_messages", "Its sender can't be told apart yet")
+        device.interface.myInfo = SimpleNamespace(my_node_num=LOCAL)
+        message = device.run("get_msg")
+        self.assertEqual(message["event"], "contact_message")
+        self.assertNotIn("saved_message", message, "Reading it saves it")
+        self.assertEqual(saved, [])
 
 
 class ConnectionProblemTest(unittest.TestCase):

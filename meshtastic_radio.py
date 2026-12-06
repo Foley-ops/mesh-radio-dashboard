@@ -1,77 +1,39 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Map Meshtastic's client API to the dashboard's common operations."""
-from asyncio import get_running_loop
+from asyncio import all_tasks, current_task, get_running_loop, wait, wait_for
 from base64 import b64decode
 from binascii import Error as Base64Error
-from functools import cache
+from dataclasses import dataclass
 from hashlib import sha256
+import logging
 from math import isfinite
 from queue import Queue, Empty
 import re
 import sys
-from threading import Event, Lock, Thread
-from meshtastic.protobuf import admin_pb2, channel_pb2, config_pb2
+from threading import Event, Lock, Thread, current_thread
+from time import monotonic
+from bleak import BleakScanner
+from meshtastic import publishingThread
+from meshtastic.ble_interface import BLEClient, BLEInterface, TORADIO_UUID
+from meshtastic.protobuf import admin_pb2, channel_pb2, config_pb2, mesh_pb2
 from meshtastic.util import DEFAULT_KEY
 from pubsub import pub
 
 
 # Received texts are saved when they arrive. The queue only feeds "Read next inbox message".
 QUEUE_LIMIT = 500
+LOGGER = logging.getLogger(__name__)
+# Bluetooth setup, from the first scan to the radio's settings, has this many seconds. That leaves room for the scans
+# the library and bleak make, and for a radio with many nodes (radios tested on macOS took 14-26 s), and still ends
+# before the 65 s a request waits, so the request says why it failed. After setup, each Bluetooth read or write has
+# BLE_IO_TIMEOUT, and each cleanup step BLE_CLEANUP_TIMEOUT, so a silent radio can't hang the dashboard.
+BLE_SETUP_TIMEOUT = 50
+BLE_IO_TIMEOUT = 8
+BLE_CLEANUP_TIMEOUT = 3
 
 
 def event(event_type, **data):
     return {"event": event_type, "data": data}
-
-
-@cache
-def bluetooth_interface():
-    """BLEInterface whose close() can safely run again from the library's own disconnect callback."""
-    from meshtastic.ble_interface import BLEInterface
-
-    class DashboardBLEInterface(BLEInterface):
-        # Works around meshtastic/python issue #921, fixed upstream by PR #976 (merged 2026-11-20, not in
-        # 2.7.11). Remove this class once the bundled meshtastic release includes that fix.
-        _closed = False
-        _link_lost = False  # The radio dropped the link before close() started.
-        _exit_handler = None  # Not set yet when setup fails after the radio connected.
-
-        def __new__(cls, *args, **kwargs):
-            # Made before __init__ runs, so an interface whose setup failed partway can still close.
-            interface = super().__new__(cls)
-            interface._close_lock = Lock()
-            return interface
-
-        def close(self):
-            # BLEInterface passes close() to bleak as its disconnect callback, and bleak calls that on
-            # the client's event loop thread. close() then waits for a disconnect on that same loop,
-            # which never finishes. Report the link down at once, and never clean up on a loop's thread.
-            connected = getattr(self, "isConnected", None)
-            if connected is not None:
-                connected.clear()
-            try:
-                get_running_loop()
-            except RuntimeError:
-                return self._finish_close()
-            # The radio dropped the link by itself. Finish closing on another thread. Our own disconnect also
-            # lands here, but only after the goodbye was sent.
-            self._link_lost = True
-            Thread(target=self._finish_close, name="BLEClose", daemon=True).start()
-
-        def _finish_close(self):
-            # Close once. A second close() waits for the first, so a reconnect starts only after the link
-            # is released. If cleanup raises, a later close() can try again, as upstream allows.
-            with self._close_lock:
-                if not self._closed:
-                    super().close()
-                    self._closed = True
-
-        def _sendDisconnect(self):
-            # The goodbye can't reach a radio that already dropped the link. Writing it fails, and the library then
-            # logs a misleading hint about Linux user groups and pairing PINs.
-            if not self._link_lost:
-                super()._sendDisconnect()
-
-    return DashboardBLEInterface
 
 
 def connection_problem(transport, address, error):
@@ -97,10 +59,23 @@ def connection_problem(transport, address, error):
     return None
 
 
-def open_interface(interface_class, **options):
+def write_problem(cause):
+    """Say in plain words why a Bluetooth write to a Meshtastic radio failed. The library's own message asks about
+    Linux user groups and pairing PINs whatever went wrong, even on macOS or when the radio just didn't answer."""
+    if isinstance(cause, TimeoutError):
+        return "The radio didn't confirm the Bluetooth write. Check that it's on and in Bluetooth range, then try again."
+    problem = "Could not write to the radio over Bluetooth. Check that it's on and in Bluetooth range, then try again."
+    if sys.platform.startswith("linux"):
+        # BlueZ refuses writes to a radio that asks for a PIN until the system has paired with it.
+        problem += " If it keeps failing, pair the radio in the system's Bluetooth settings first."
+    return problem
+
+
+def open_interface(interface_class, attach, **options):
     """Create a Meshtastic interface. If setup fails partway, close it, because a half-built
     interface keeps the Bluetooth link or serial port open and blocks every later attempt."""
     interface = interface_class.__new__(interface_class)
+    attach(interface)  # The library can hand over received texts before setup finishes.
     try:
         interface.__init__(**options)
     except BaseException:
@@ -174,32 +149,281 @@ def lora_config_view(config):
     }
 
 
+class DashboardBLEClient(BLEClient):
+    """BLEClient whose every step has a time limit, within the setup deadline while connecting."""
+
+    def __init__(self, *args, setup_deadline, **kwargs):
+        self.setup_deadline = setup_deadline
+        try:
+            super().__init__(*args, **kwargs)
+        except Exception:
+            self.close()
+            raise
+
+    def connect(self, **kwargs):
+        # Never cancel bleak's connect from outside. On macOS that leaves the connection request pending with nothing
+        # to cancel it: once the radio is reachable the system links it, and it stops advertising for every retry.
+        # bleak cancels the request itself when its own time limit ends, so give it one that ends before the setup
+        # deadline. bleak applies it twice: to its scan for the address, then to the connection.
+        left = BLE_SETUP_TIMEOUT if self.setup_deadline is None else self.setup_deadline - monotonic()
+        limit = (left - BLE_CLEANUP_TIMEOUT) / 2
+        if limit <= 0:
+            raise TimeoutError("Timed out setting up Meshtastic Bluetooth.")
+        # Wait a little longer than bleak, so its own time limit always ends the connection request first.
+        return self._wait(self.bleak_client.connect(timeout=limit, **kwargs), left + BLE_CLEANUP_TIMEOUT)
+
+    def discover(self, timeout=5.0, **kwargs):
+        # A scan always lasts its whole timeout.
+        return self.async_await(BleakScanner.discover(timeout=timeout, **kwargs), timeout=timeout + BLE_IO_TIMEOUT)
+
+    def disconnect(self):
+        self._wait(self._disconnect_in_time(), BLE_CLEANUP_TIMEOUT + 1)  # A second more for bleak's own cleanup.
+
+    async def _disconnect_in_time(self):
+        # The time limit runs on the client's own loop, so bleak has finished its cleanup when this ends, and the
+        # link's state can be trusted afterwards.
+        await wait_for(self.bleak_client.disconnect(), BLE_CLEANUP_TIMEOUT)
+
+    def async_await(self, coro, timeout=None):
+        # The library waits forever. A step on a loop that close() already stopped never finishes, which would park
+        # the receive thread for good, and a silent radio would hold its connection attempt.
+        timeout = BLE_IO_TIMEOUT if timeout is None else timeout
+        deadline = self.setup_deadline
+        if deadline is not None:
+            timeout = min(timeout, deadline - monotonic())
+        return self._wait(coro, timeout)
+
+    def _wait(self, coro, timeout):
+        if timeout <= 0:
+            coro.close()
+            raise TimeoutError("Timed out setting up Meshtastic Bluetooth.")
+        try:
+            future = self.async_run(coro)
+        except RuntimeError:
+            coro.close()  # The Bluetooth loop is already closed.
+            raise
+        if sys.stdout is not None:
+            sys.stdout.flush()  # Like the library: macOS delivers some Bluetooth callbacks only after some output.
+        try:
+            return future.result(timeout)
+        except TimeoutError:
+            if not self._eventLoop.is_closed():
+                future.cancel()  # A closed loop has nothing left to cancel, and asking it would log an error.
+            raise TimeoutError("Meshtastic Bluetooth operation timed out.") from None
+
+    def close(self):
+        thread = getattr(self, "_eventThread", None)
+        if thread is not None and thread.is_alive():
+            stopping = self._stop_loop()
+            try:
+                self.async_run(stopping)
+            except RuntimeError:
+                stopping.close()  # The Bluetooth loop already stopped.
+            thread.join(timeout=BLE_CLEANUP_TIMEOUT)
+
+    async def _stop_loop(self):
+        # Cancel what still waits on this loop, such as a read the receive thread asked for as the link closed, and
+        # let it finish. Left waiting, it would hold that thread until its time limit and log an error once freed.
+        waiting = all_tasks() - {current_task()}
+        for task in waiting:
+            task.cancel()
+        if waiting:
+            await wait(waiting, timeout=1)
+        get_running_loop().stop()
+
+
+class DashboardBLEInterface(BLEInterface):
+    """BLEInterface with time limits on setup and cleanup, and a close() that is safe from any thread."""
+    # close() works around meshtastic/python issue #921, fixed upstream by PR #976 (merged 2026-11-20, not in
+    # 2.7.11). Keep the time limits when that fix arrives.
+    _closed = False
+    _link_lost = False  # The radio dropped the link, or reading from it stopped, before close() started.
+    _exit_handler = None  # The library sets this only after setup succeeds.
+    _setup_deadline = None
+
+    def __new__(cls, *args, **kwargs):
+        # Made before __init__ runs, so an interface whose setup failed partway can still close.
+        interface = super().__new__(cls)
+        interface._close_lock = Lock()
+        return interface
+
+    def __init__(self, *args, **kwargs):
+        self._setup_deadline = monotonic() + BLE_SETUP_TIMEOUT
+        super().__init__(*args, **kwargs)
+        self._setup_deadline = None
+        if self.client is not None:
+            self.client.setup_deadline = None
+
+    def connect(self, address=None):
+        # Find and connect the radio as the library does: scan, then connect by address on the new client's own
+        # Bluetooth loop. On macOS a device that another client's scan found belongs to that client's loop: connecting
+        # with it fails, and the link it starts stays up with nothing to close it.
+        device = self.find_device(address)
+        client = DashboardBLEClient(device.address, setup_deadline=self._setup_deadline,
+                                    disconnected_callback=lambda _: self.close())
+        self.client = client  # Reachable by close() if connecting fails.
+        client.connect()
+        client.discover()  # The library scans once more after connecting. Its steps are the ones tested on radios.
+        return client
+
+    def _waitConnected(self, timeout=30):
+        if self._setup_deadline is not None:
+            timeout = min(timeout, max(0, self._setup_deadline - monotonic()))
+        super()._waitConnected(timeout)
+
+    def waitForConfig(self):
+        if self._setup_deadline is None:
+            return super().waitForConfig()
+        # During setup, _waitConnected returns only once the library has the radio's settings.
+        if not (self.myInfo and self.nodes and self.localNode.localConfig and self.localNode.channels):
+            raise self.MeshInterfaceError("The Meshtastic radio sent incomplete settings. Restart it, then try again.")
+
+    def _receiveFromRadioImpl(self):
+        try:
+            super()._receiveFromRadioImpl()
+        except Exception:
+            LOGGER.debug("Meshtastic Bluetooth receive stopped", exc_info=True)
+        finally:
+            if not self._closed:
+                self.close()  # Reading stopped, so the link is gone. Report it, so the radio can reconnect.
+
+    def close(self):
+        # Report the link down at once, so the dashboard stops using it and can reconnect.
+        connected = getattr(self, "isConnected", None)
+        if connected is not None:
+            connected.clear()
+        if not self._on_library_thread():
+            return self._finish_close()
+        # The radio dropped the link, or reading stopped. Cleanup waits for the thread that called this, so finish
+        # on another one, and skip the goodbye the radio can't receive.
+        self._link_lost = True
+        Thread(target=self._close_after_drop, name="BLEClose", daemon=True).start()
+
+    def _close_after_drop(self):
+        try:
+            self._finish_close()
+        except Exception:
+            # Nobody waits for this close to report a problem, and the radio already reads as disconnected.
+            LOGGER.debug("Meshtastic Bluetooth cleanup after a dropped link failed", exc_info=True)
+
+    def _on_library_thread(self):
+        """bleak calls close() on its loop thread when the link drops, and the receive thread calls it when reading stops."""
+        if current_thread() is getattr(self, "_receiveThread", None):
+            return True
+        try:
+            get_running_loop()
+        except RuntimeError:
+            return False
+        return True
+
+    def _finish_close(self):
+        # Close once. A second close() waits for the first, so a reconnect starts only after the link is released.
+        with self._close_lock:
+            if self._closed:
+                return
+            client = getattr(self, "client", None)
+            if client is not None:
+                client.setup_deadline = None  # Cleanup has its own time limits, even after setup ran out of time.
+            try:
+                super().close()
+            except Exception:
+                if client is not None and self._link_up(client):
+                    # The system still holds the link. Keep the client's loop, so bleak's report of the disconnect,
+                    # or a later close(), can finish the job.
+                    raise
+                # The disconnect was asked for and bleak reports the link down, so nothing is left to wait for.
+                LOGGER.debug("Meshtastic Bluetooth disconnect did not finish", exc_info=True)
+                self._release_client(client)
+            self._closed = True
+
+    @staticmethod
+    def _link_up(client):
+        return bool(getattr(getattr(client, "bleak_client", None), "is_connected", False))
+
+    def _release_client(self, client):
+        """Finish cleanup that the library skipped when its disconnect failed: stop the client's loop thread and
+        report the radio disconnected."""
+        if client is not None:
+            client.close()  # Bounded by its own time limits.
+        self.client = None
+        self._disconnected()
+
+    def _sendDisconnect(self):
+        # The goodbye can't reach a radio that dropped the link. Writing it fails, and the library then logs a
+        # misleading hint about Linux user groups and pairing PINs.
+        client = getattr(self, "client", None)
+        if self._link_lost or client is None or self.noProto or not client.bleak_client.is_connected:
+            return
+        # Write only the goodbye. The library's send path can wait for space in the radio's old send queue.
+        frame = mesh_pb2.ToRadio(disconnect=True).SerializeToString()
+        try:
+            client.async_await(client.bleak_client.write_gatt_char(TORADIO_UUID, frame, response=True),
+                               timeout=BLE_CLEANUP_TIMEOUT)
+        except Exception:
+            # The radio can drop the link meanwhile. Disconnecting follows either way.
+            LOGGER.debug("Meshtastic Bluetooth goodbye failed", exc_info=True)
+
+    def _sendToRadioImpl(self, toRadio):
+        try:
+            super()._sendToRadioImpl(toRadio)
+        except self.BLEError as error:
+            if error.kind != self.BLEError.WRITE_ERROR:
+                raise
+            raise self.BLEError(write_problem(error.__cause__), error.kind) from error.__cause__
+
+
+@dataclass(frozen=True)
+class _PendingText:
+    """A text that arrived before the radio said which node it is. Reading it from the inbox saves it."""
+    packet: dict
+
+
 class MeshtasticRadio:
-    def __init__(self, transport, address, on_message=None):
-        self.messages = Queue()
+    def __init__(self, transport, address, on_message=None, *, messages=None):
+        self.messages = Queue() if messages is None else messages
         self.on_message = on_message
         self.interface = None
         pub.subscribe(self.receive, "meshtastic.receive.text")
         try:
             if transport == "usb":
                 from meshtastic.serial_interface import SerialInterface
-                self.interface = open_interface(SerialInterface, devPath=address, timeout=20)
+                self.interface = open_interface(SerialInterface, self._attach_interface, devPath=address, timeout=20)
             else:
-                self.interface = open_interface(bluetooth_interface(), address=address, timeout=20)
+                self.interface = open_interface(DashboardBLEInterface, self._attach_interface,
+                                                address=address, timeout=20)
         except Exception as error:
-            pub.unsubscribe(self.receive, "meshtastic.receive.text")
+            self._unsubscribe_text()
             problem = connection_problem(transport, address, error)
             if problem:
                 raise RuntimeError(problem) from error
             raise
+
+    def _attach_interface(self, interface):
+        self.interface = interface
 
     @property
     def is_connected(self):
         return self.interface.isConnected.is_set()
 
     def close(self):
-        pub.unsubscribe(self.receive, "meshtastic.receive.text")
-        self.interface.close()
+        try:
+            self.interface.close()
+        finally:
+            self._unsubscribe_text()  # After the link closes, so texts that arrived meanwhile are still saved.
+
+    def _unsubscribe_text(self):
+        drained = Event()
+
+        def unsubscribe():
+            try:
+                pub.unsubscribe(self.receive, "meshtastic.receive.text")
+            finally:
+                drained.set()
+
+        # Stop listening on the library's publishing thread, after the texts it already holds, so those are still
+        # saved. Wait at most a second: a busy publisher must not hold up closing the radio.
+        publishingThread.queueWork(unsubscribe)
+        drained.wait(1)
 
     def scan_nodes(self):
         """Read the radio's known nodes without sending a mesh broadcast."""
@@ -226,11 +450,19 @@ class MeshtasticRadio:
     def receive(self, packet, interface):
         if interface is not self.interface:
             return
+        local = getattr(interface.myInfo, "my_node_num", None)
+        if local is None:
+            # Until the radio says which node it is, its own texts can't be told apart. Keep the text's place in line.
+            self.messages.put(_PendingText(packet))
+        elif message := self._message_event(packet, interface, local):
+            self.deliver(message)
+
+    @staticmethod
+    def _message_event(packet, interface, local):
         sender = packet.get("fromId") or ("!%08x" % packet.get("from", 0))
         text = packet.get("decoded", {}).get("text")
         if text is None:
             return
-        local = getattr(interface.myInfo, "my_node_num", None)
         if packet.get("from") == local:
             return
         data = {"text": text, "sender_timestamp": packet.get("rxTime")}
@@ -240,9 +472,10 @@ class MeshtasticRadio:
         destination = packet.get("to")
         if destination in (0xffffffff, None) or packet.get("toId") == "^all":
             name = (interface.nodes or {}).get(sender, {}).get("user", {}).get("longName", sender)
-            self.deliver(event("channel_message", channel_idx=packet.get("channel", 0), **{**data, "text": f"{name}: {text}"}))
-        elif local is None or destination == local:
-            self.deliver(event("contact_message", pubkey_prefix=sender, **data))
+            data["text"] = f"{name}: {text}"
+            return event("channel_message", channel_idx=packet.get("channel", 0), **data)
+        if local is None or destination == local:
+            return event("contact_message", pubkey_prefix=sender, **data)
 
     def deliver(self, message):
         """Save a received text right away, then queue it for the next inbox read."""
@@ -256,6 +489,22 @@ class MeshtasticRadio:
         if "saved_message" in message and self.messages.qsize() >= QUEUE_LIMIT:
             return  # Already in the shared history. Unsaved messages are always kept.
         self.messages.put(message)
+
+    def _next_message(self):
+        interface = self.interface
+        local = getattr(interface.myInfo, "my_node_num", None)
+        if local is None:
+            return event("no_more_messages")
+        while True:
+            try:
+                message = self.messages.get_nowait()
+            except Empty:
+                return event("no_more_messages")
+            if isinstance(message, _PendingText):
+                # Not saved on arrival, so the inbox read saves it.
+                message = self._message_event(message.packet, interface, local)
+            if message is not None:
+                return message
 
     def read_admin(self, request, field):
         """Read a response from the local node through the SDK's admin transport."""
@@ -460,10 +709,7 @@ class MeshtasticRadio:
         if action == "remove_channel":
             return self.remove_channel(**args)
         if action == "get_msg":
-            try:
-                return self.messages.get_nowait()
-            except Empty:
-                return event("no_more_messages")
+            return self._next_message()
         if action in {"send_msg", "send_chan_msg"}:
             if action == "send_msg":
                 packet = iface.sendText(args["msg"], destinationId=args["dst"], wantAck=True)

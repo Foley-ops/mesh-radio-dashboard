@@ -219,8 +219,11 @@ Use **Add radio** for each device. **Operator Mode** gives each radio its own
 conversation selector, message history, and composer. Turn on **Receive from
 both radios** (or **Receive from all saved radios**) to monitor them together.
 The radio picker changes the active controls while each radio can stay
-connected. Use **Disconnect** before opening a different Bluetooth client
-for the same radio.
+connected. The dashboard retries Bluetooth connections that drop, whichever
+tab or radio you are viewing. A radio shows **Reconnecting** until it
+returns. Use **Disconnect** to pause retries before opening a different
+Bluetooth client, and **Connect and refresh** (**Connect** in Operator Mode)
+to resume.
 
 ## Your saved data
 
@@ -248,7 +251,9 @@ Read `GET /api/catalog` for available commands. Send JSON to
 `POST /api/action` with an action and arguments. You can specify a saved
 radio ID, such as `meshtastic:usb:COM4` or `meshtastic:usb:/dev/ttyACM0`,
 with `radio`. Commands that transmit, change settings, query remote nodes,
-or consume messages require `"confirm":true`.
+or consume messages require `"confirm":true`. After `disconnect`, a Bluetooth
+radio stays disconnected, and the dashboard stops retrying it, until an
+`overview` request sends `"resume":true`.
 
 The bundled MeshCore public channel listings come from the
 [CC0 community catalog](https://github.com/marcelverdult/meshcore-channels).

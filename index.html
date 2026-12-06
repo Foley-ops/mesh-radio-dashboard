@@ -565,7 +565,7 @@ function randomId(){
 }
 const operatorModePreference='radio.dashboard.operatorMode';
 let commands=[], selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview',
-  busy=false,autoOverview=true;
+  busy=false;
 let automaticRadioRead=false, pendingChannelChange=null;
 let profiles=[];
 try{profiles=JSON.parse(localStorage.getItem('radio.dashboard.profiles'))||profiles;}catch{}
@@ -578,7 +578,9 @@ function radioName(id=activeRadio){
 function radioOptionText(id){
   return radioName(id)+' · '+(id.startsWith('meshcore:')?'MeshCore':'Meshtastic');
 }
-const pausedRadios=new Set();
+const pausedRadios=new Set(),manuallyDisconnectedRadios=new Set(),disconnectingRadios=new Set();
+const reconnectingRadios=new Set();
+const radioPaused=id=>pausedRadios.has(id)||manuallyDisconnectedRadios.has(id)||disconnectingRadios.has(id);
 const overviewByRadio=new Map(),overviewReads=new Map(),radioConnections=new Map();
 const keepRadiosPreference='radio.dashboard.keepOthersRefreshed';
 $('keepRadiosRefreshed').checked=localStorage.getItem(keepRadiosPreference)==='true';
@@ -1228,7 +1230,9 @@ function otherRadio(){
 }
 function connectionState(id){
   if(!id)return {label:'No radio selected',tone:'neutral'};
-  if(pausedRadios.has(id))return {label:'Paused',tone:'warning'};
+  if(disconnectingRadios.has(id))return {label:'Disconnecting',tone:'warning'};
+  if(radioPaused(id))return {label:'Paused',tone:'warning'};
+  if(reconnectingRadios.has(id))return {label:'Reconnecting',tone:'warning'};
   const connected=radioConnections.get(id);
   if(connected===true)return {label:'Connected',tone:'good'};
   if(overviewReads.has(id))return {label:'Connecting',tone:'warning'};
@@ -1244,7 +1248,8 @@ function updateOverviewStatus(){
   const state=connectionState(activeRadio);
   const age=snapshot?.checkedAt.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
   let label='Waiting for readings';
-  if(overviewReads.has(activeRadio))label='Refreshing readings…';
+  if(state.label==='Reconnecting')label=age?'Last readings at '+age+' · Reconnecting':state.label;
+  else if(overviewReads.has(activeRadio))label='Refreshing readings…';
   else if(age)label=state.tone==='good'?'Last checked '+age+' · Auto-refresh 30s':'Last readings at '+age+' · '+state.label;
   else if(state.tone==='warning'||state.tone==='bad')label=state.label;
   setIndicator($('overviewSnapshot'),label,state.tone);
@@ -1255,6 +1260,7 @@ function updateRadioTools(){
   if(title.textContent!==activeName)title.textContent=activeName;
   setIndicator($('status'),state.label,state.tone);
   $('consoleHead').dataset.tone=state.tone;
+  updateDisconnectButton();
   updateOverviewStatus();
   for(const option of $('radioPicker').options){
     if(!profiles.some(profile=>profile.id===option.value))continue;
@@ -1276,22 +1282,55 @@ function updateRadioTools(){
   button.title=[snapshot?'Last checked '+snapshot.checkedAt.toLocaleTimeString():'',
     inboxCheck?'Inbox checked '+inboxCheck.toLocaleTimeString():''].filter(Boolean).join('\n');
 }
-async function status(){
-  const id=activeRadio;
-  const {connected}=await api('/api/status',undefined,id);
+function applyRadioStatus(id,{connected,reconnecting=false,manual_disconnect=false}){
+  const wasConnected=radioConnections.get(id);
+  const changed=wasConnected!==connected||reconnectingRadios.has(id)!==reconnecting
+    ||manuallyDisconnectedRadios.has(id)!==manual_disconnect;
+  if(!changed)return false;
   radioConnections.set(id,connected);
+  if(reconnecting)reconnectingRadios.add(id);
+  else reconnectingRadios.delete(id);
+  if(manual_disconnect)manuallyDisconnectedRadios.add(id);
+  else manuallyDisconnectedRadios.delete(id);
+  if(connected&&wasConnected===false&&id===activeRadio&&selected==='Settings'&&!$('loraSettings').hidden&&!loraBaseline){
+    showLoRaSettings();
+  }
+  return true;
+}
+async function status(id=activeRadio){
+  if(!id)return;
+  applyRadioStatus(id,await api('/api/status',undefined,id));
   updateRadioTools();
 }
-function readOverview(id){
+let radioStatusPolling=false;
+async function refreshRadioStatuses(){
+  // Without the access key every poll is refused, and the dashboard logs each refusal.
+  if(radioStatusPolling||!profiles.length||!$('authPanel').hidden)return;
+  radioStatusPolling=true;
+  try{
+    const results=await Promise.allSettled(profiles.map(async({id})=>
+      applyRadioStatus(id,await api('/api/status',undefined,id))));
+    if(results.some(result=>result.status==='fulfilled'&&result.value))updateRadioTools();
+  }finally{radioStatusPolling=false;}
+}
+function readOverview(id,{background=false,resume=false}={}){
   const pending=overviewReads.get(id);
-  if(pending)return pending;
-  const read=api('/api/action',{action:'overview'},id).then(data=>{
+  if(pending){
+    if(!resume||pending.resume)return pending.read;
+    return pending.read.catch(()=>null).then(snapshot=>snapshot??readOverview(id,{resume:true}));
+  }
+  const request={action:'overview',background};
+  if(resume)request.resume=true;
+  const read=api('/api/action',request,id).then(data=>{
+    if(data.skipped||(background&&radioPaused(id)))return null;
     const checkedAt=new Date();
     const battery=batteryReading(data,overviewByRadio.get(id),checkedAt);
     const snapshot={data,checkedAt,battery};
     overviewByRadio.set(id,snapshot);
     rememberRadioNames(id,data.send_appstart?.data);
     radioConnections.set(id,true);
+    reconnectingRadios.delete(id);
+    if(resume)manuallyDisconnectedRadios.delete(id);
     refreshMessageSearch();
     return snapshot;
   }).catch(error=>{
@@ -1301,7 +1340,7 @@ function readOverview(id){
     overviewReads.delete(id);
     updateRadioTools();
   });
-  overviewReads.set(id,read);
+  overviewReads.set(id,{read,resume});
   updateRadioTools();
   return read;
 }
@@ -1312,6 +1351,38 @@ function updateChannelActionButtons(){
   const locked=channelActionsLocked();
   $('saveChannel').disabled=locked;
   $('removeChannel').disabled=locked;
+  updateDisconnectButton();
+}
+function disconnectUnavailable(id){
+  return !id||radioPaused(id)||operatorIsWorking(id)
+    ||(id===activeRadio&&(channelActionsLocked()||libraryWorking||loraWorking));
+}
+function updateDisconnectButton(){
+  $('disconnect').disabled=disconnectUnavailable(activeRadio);
+}
+async function disconnectRadio(id){
+  if(disconnectUnavailable(id))return;
+  disconnectingRadios.add(id);
+  updateRadioTools();
+  try{
+    await api('/api/action',{action:'disconnect'},id);
+    if(id.includes(':usb:'))pausedRadios.add(id);
+    else manuallyDisconnectedRadios.add(id);
+    radioConnections.set(id,false);
+    reconnectingRadios.delete(id);
+    overviewByRadio.delete(id);
+    if(id===activeRadio){
+      showCards();
+      $('notice').textContent='';
+    }
+  }catch(error){
+    $('notice').className='error';
+    $('notice').textContent='Could not disconnect '+radioName(id)+'. '+error.message;
+  }finally{
+    disconnectingRadios.delete(id);
+    updateRadioTools();
+    status(id).catch(()=>{});
+  }
 }
 function pauseBackgroundRadioReads(){
   return Boolean(pendingChannelChange)||libraryWorking||loraWorking||(selected==='Messages'&&$('channelAdd').open);
@@ -1348,18 +1419,16 @@ async function perform(action,args={},confirm=false,quiet=false){
   const radio=activeRadio;
   busy=true;
   automaticRadioRead=quiet;
-  for(const id of ['refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=true;
+  for(const id of ['refresh','run','radioPicker','switchRadio']) $(id).disabled=true;
   updateChannelActionButtons();
   if(!quiet){$('notice').className='muted';$('notice').textContent='Waiting for the radio…';}
-  const response=action==='overview'||action==='disconnect'?null:openRadioResponse(radio,action);
+  const response=action==='overview'?null:openRadioResponse(radio,action);
   try{
-    const snapshot=action==='overview'?await readOverview(radio):null;
+    const snapshot=action==='overview'?await readOverview(radio,{background:quiet,resume:!quiet}):null;
+    if(action==='overview'&&!snapshot)return;
     const data=snapshot?snapshot.data:await api('/api/action',{action,args,confirm},radio);
     if(snapshot)showCards(data,snapshot.battery);
-    else if(action==='disconnect'){
-      overviewByRadio.delete(activeRadio);
-      showCards();
-    }else{
+    else{
       let profile=action==='send_appstart'?data:null;
       if(action==='set_name'&&data.event==='command_ok'){
         profile=await api('/api/action',{action:'send_appstart'},radio).catch(()=>null);
@@ -1383,7 +1452,7 @@ async function perform(action,args={},confirm=false,quiet=false){
       response.error=e.message;
       renderRadioResponse();
     }
-    if(!pendingChannelChange&&(!quiet||selected==='Overview')){
+    if(!pendingChannelChange&&(!quiet||(selected==='Overview'&&!radioPaused(radio)&&!reconnectingRadios.has(radio)))){
       const priorReadings=quiet&&overviewByRadio.has(radio);
       $('notice').textContent=(quiet?'Automatic refresh failed: ':'')+e.message+
         (priorReadings?' The last readings are still shown.':'');
@@ -1393,7 +1462,7 @@ async function perform(action,args={},confirm=false,quiet=false){
   finally{
     busy=false;
     automaticRadioRead=false;
-    for(const id of ['refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=false;
+    for(const id of ['refresh','run','radioPicker','switchRadio']) $(id).disabled=false;
     updateChannelActionButtons();
     startQueuedChannelChange();
     status().catch(()=>{});
@@ -1402,28 +1471,21 @@ async function perform(action,args={},confirm=false,quiet=false){
 $('command').onchange=form;
 $('refresh').onclick=()=>{
   pausedRadios.delete(activeRadio);
-  autoOverview=true;
   if(selected!=='Operator Mode')tab('Overview');
   perform('overview');
 };
-$('disconnect').onclick=()=>{
-  if(operatorIsWorking(activeRadio)){operatorBusyNotice();return;}
-  pausedRadios.add(activeRadio);
-  autoOverview=false;
-  updateRadioTools();
-  perform('disconnect');
-};
+$('disconnect').onclick=()=>disconnectRadio(activeRadio);
 function refreshOverview(){
   if(!activeRadio||pauseBackgroundRadioReads())return;
-  if(autoOverview&&!operatorIsWorking(activeRadio))perform('overview',{},false,true);
+  if(!radioPaused(activeRadio)&&!reconnectingRadios.has(activeRadio)&&!operatorIsWorking(activeRadio))perform('overview',{},false,true);
   if(!$('keepRadiosRefreshed').checked)return;
   // Different firmware profiles can point at the same physical endpoint.
   const endpoints=new Set([activeRadio.substring(activeRadio.indexOf(':')+1)]);
   for(const {id} of profiles){
     const endpoint=id.substring(id.indexOf(':')+1);
-    if(endpoints.has(endpoint)||pausedRadios.has(id)||operatorIsWorking(id))continue;
+    if(endpoints.has(endpoint)||radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id))continue;
     endpoints.add(endpoint);
-    readOverview(id).catch(()=>{});
+    readOverview(id,{background:true}).catch(()=>{});
   }
 }
 $('keepRadiosRefreshed').onchange=()=>{
@@ -1431,7 +1493,10 @@ $('keepRadiosRefreshed').onchange=()=>{
   if($('keepRadiosRefreshed').checked)refreshOverview();
 };
 document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden)refreshOverview();
+  if(!document.hidden){
+    refreshRadioStatuses();
+    refreshOverview();
+  }
 });
 $('form').onsubmit=e=>{
   e.preventDefault();
@@ -1798,22 +1863,26 @@ function fillLoRaEditor(result){
   loraBaseline=result;
   loraForm.hidden=false;
 }
-async function runLoRaSettings(action,args={}){
+async function runLoRaSettings(action,args={},background=false){
   const id=activeRadio;
-  if(loraWorking||!id.startsWith('meshtastic:'))return;
+  if(loraWorking||!id.startsWith('meshtastic:')||(background&&radioPaused(id)))return;
   const writing=action==='set_lora_settings';
   loraWorking=true;
   loraNotice(writing?'Saving and verifying radio settings…':'Reading radio settings…');
   updateLoRaEditor();
   try{
-    const result=await api('/api/action',{action,args,confirm:writing},id);
+    const result=await api('/api/action',{action,args,confirm:writing,background},id);
+    if(result.skipped){
+      if(id===activeRadio&&id===loraEditorRadio)loraNotice('');
+      return;
+    }
     if(id===activeRadio&&id===loraEditorRadio){
       fillLoRaEditor(result);
       loraNotice(writing?'Saved and verified on the radio.':'');
     }
     pausedRadios.delete(id);
+    manuallyDisconnectedRadios.delete(id);
     radioConnections.set(id,true);
-    if(id===activeRadio)autoOverview=true;
   }catch(error){
     if(id===activeRadio&&id===loraEditorRadio){
       loraBaseline=null;
@@ -1824,19 +1893,22 @@ async function runLoRaSettings(action,args={}){
     updateLoRaEditor();
     if(id===activeRadio){
       status().catch(()=>{});
-      if(writing&&loraBaseline)readOverview(id).then(snapshot=>{
-        if(id===activeRadio)showCards(snapshot.data,snapshot.battery);
+      if(writing&&loraBaseline)readOverview(id,{background:true}).then(snapshot=>{
+        if(snapshot&&id===activeRadio)showCards(snapshot.data,snapshot.battery);
       }).catch(()=>{});
     }else if(!$('loraSettings').hidden)showLoRaSettings();
   }
 }
 function showLoRaSettings(){
-  if(loraEditorRadio===activeRadio)return;
-  if(loraWorking)return;
+  if(loraWorking||(loraEditorRadio===activeRadio&&loraBaseline))return;
   loraEditorRadio=activeRadio;
   loraBaseline=null;
   loraForm.hidden=true;
-  runLoRaSettings('get_lora_settings');
+  if(radioPaused(activeRadio)){
+    loraNotice('Connect this radio to read its settings.');
+    return;
+  }
+  runLoRaSettings('get_lora_settings',{},true);
 }
 $('readLoraSettings').onclick=()=>runLoRaSettings('get_lora_settings');
 loraForm.oninput=updateLoRaEditor;
@@ -2376,20 +2448,23 @@ async function chatTask(work,quiet=false){
     return;
   }
   if(chatBusy||busy||pendingChannelChange)return;
+  const radio=activeRadio;
   chatBusy=true;
   automaticRadioRead=quiet;
-  for(const id of ['syncChannels','syncInbox','send','refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=true;
+  for(const id of ['syncChannels','syncInbox','send','refresh','run','radioPicker','switchRadio']) $(id).disabled=true;
   updateChannelActionButtons();
   if(!quiet){$('notice').textContent='Reading the radio…';$('notice').className='muted';}
   try{
     const result=await work();
     if(!pendingChannelChange&&(!quiet||result))$('notice').textContent=result||'';
   }catch(error){
-    if(!pendingChannelChange){$('notice').textContent=error.message;$('notice').className='error';}
+    if(!pendingChannelChange&&(!quiet||(!radioPaused(radio)&&!reconnectingRadios.has(radio)))){
+      $('notice').textContent=error.message;$('notice').className='error';
+    }
   }finally{
     chatBusy=false;
     automaticRadioRead=false;
-    for(const id of ['syncChannels','syncInbox','refresh','disconnect','run','radioPicker','switchRadio']) $(id).disabled=false;
+    for(const id of ['syncChannels','syncInbox','refresh','run','radioPicker','switchRadio']) $(id).disabled=false;
     updateChannelActionButtons();
     startQueuedChannelChange();
     renderChat();status().catch(()=>{});
@@ -2430,9 +2505,9 @@ async function catalogImport(id=activeRadio){
   return 'Imported '+Object.keys(history.channels).length+' channels and '+Object.keys(history.contacts).length+' contacts.'+(skipped.length?' Unread slots: '+skipped.join(', ')+'.':'');
 }
 function canReceiveAutomatically(id){
-  if(pausedRadios.has(id)||operatorIsWorking(id))return false;
+  if(radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id))return false;
   if(id===activeRadio){
-    return autoOverview&&$('listen').checked&&!pauseBackgroundRadioReads();
+    return $('listen').checked&&!pauseBackgroundRadioReads();
   }
   return receiveFromAll();
 }
@@ -2446,7 +2521,8 @@ async function receiveInbox(quiet=false,id=activeRadio){
     saveInbox(id,id===activeRadio?inbox:readInbox(id));
     for(;count<(quiet?10:100);count++){
       if(quiet&&!canReceiveAutomatically(id))return count?'Imported '+count+' messages.':'';
-      const result=await api('/api/action',{action:'get_msg',args:{},confirm:true},id);
+      const result=await api('/api/action',{action:'get_msg',args:{},confirm:true,background:quiet},id);
+      if(result.skipped)return count?'Imported '+count+' messages.':'';
       if(result.event==='no_more_messages'){
         radioConnections.set(id,true);
         inboxChecks.set(id,new Date());
@@ -2846,7 +2922,7 @@ function updateOperatorStatuses(){
   if(selected!=='Operator Mode')return;
   for(const pane of operatorPanels.values()){
     updateOperatorName(pane);
-    const {id}=pane.profile,connected=radioConnections.get(id),paused=pausedRadios.has(id);
+    const {id}=pane.profile,connected=radioConnections.get(id),paused=radioPaused(id),reconnecting=reconnectingRadios.has(id);
     const checking=receivingRadios.has(id),working=operatorIsWorking(id);
     const state=connectionState(id);
     setIndicator(pane.status,state.label,state.tone);
@@ -2857,8 +2933,10 @@ function updateOperatorStatuses(){
       checked?'Last inbox check '+checked.toLocaleTimeString():'',
       unread?unread+' new':''
     ].filter(Boolean).join(' · ');
-    pane.connect.hidden=connected===true&&!paused;
-    pane.connect.disabled=working;
+    pane.connect.hidden=(connected===true&&!paused)||reconnecting||disconnectingRadios.has(id);
+    pane.connect.disabled=working||disconnectingRadios.has(id);
+    pane.disconnect.hidden=id.includes(':usb:')||(!connected&&!reconnecting)||paused;
+    pane.disconnect.disabled=disconnectUnavailable(id);
     pane.receive.disabled=working||checking||paused;
     pane.import.disabled=working||paused;
     const selectedTarget=canSendTo(pane.conversation.value,pane.history,id);
@@ -2999,6 +3077,7 @@ function createOperatorPanel(profile){
   </div>
   <div class="row operator-actions">
     <button type="button" data-action="connect">Connect</button>
+    <button type="button" data-action="disconnect" hidden>Disconnect</button>
     <button type="button" data-action="receive">Read inbox</button>
     <button type="button" data-action="import">Import channels and contacts</button>
   </div>
@@ -3020,10 +3099,11 @@ function createOperatorPanel(profile){
     conversation:find('.operator-conversation'),destination:find('.operator-send-target select'),
     sendHint:find('.operator-send-hint'),log:find('[role="log"]'),older:find('.operator-older'),latest:find('.operator-latest'),
     historyTools:find('.operator-history-tools'),draft:find('textarea'),send:find('[type="submit"]'),
-    connect:find('[data-action="connect"]'),receive:find('[data-action="receive"]'),import:find('[data-action="import"]')};
+    connect:find('[data-action="connect"]'),disconnect:find('[data-action="disconnect"]'),
+    receive:find('[data-action="receive"]'),import:find('[data-action="import"]')};
   const {id}=profile;
   pane.scope=channelScopeControls(find('.operator-scope'),()=>{
-    pane.send.disabled=operatorIsWorking(id)||pausedRadios.has(id)
+    pane.send.disabled=operatorIsWorking(id)||radioPaused(id)
       ||!canSendTo(operatorRecipient(pane),pane.history,id)||pane.scope.blocksSend();
   });
   find('.operator-protocol').textContent=id.startsWith('meshcore:')?'MeshCore':'Meshtastic';
@@ -3048,16 +3128,16 @@ function createOperatorPanel(profile){
   };
   pane.connect.onclick=()=>operatorAction(pane,'Connecting…',async()=>{
     pausedRadios.delete(id);
-    if(id===activeRadio)autoOverview=true;
-    await readOverview(id);
+    await readOverview(id,{resume:true});
     return 'Connected.';
   });
+  pane.disconnect.onclick=()=>disconnectRadio(id);
   pane.receive.onclick=()=>operatorAction(pane,'Reading inbox…',()=>receiveInbox(false,id));
   pane.import.onclick=()=>operatorAction(pane,'Importing channels and contacts…',()=>catalogImport(id));
   find('form').onsubmit=event=>{
     event.preventDefault();
     const draft=pane.draft.value,text=draft.trim(),thread=operatorRecipient(pane);
-    if(!text||!canSendTo(thread,inboxFor(id),id)||pausedRadios.has(id)||pane.scope.blocksSend())return;
+    if(!text||!canSendTo(thread,inboxFor(id),id)||radioPaused(id)||pane.scope.blocksSend())return;
     operatorAction(pane,'Sending…',async()=>{
       const warning=await sendRadioMessage(id,thread,text);
       if(pane.draft.value===draft)pane.draft.value='';
@@ -3078,10 +3158,7 @@ function renderOperatorMode(){
     updateOperatorHistory(profile.id);
     if(!pane.conversation.value)markMessagesRead(profile.id);
     if(!radioConnections.has(profile.id)){
-      api('/api/status',undefined,profile.id).then(({connected})=>{
-        radioConnections.set(profile.id,connected);
-        updateOperatorStatuses();
-      }).catch(()=>{});
+      status(profile.id).catch(()=>{});
     }
   }
   checkInbox();
@@ -3128,14 +3205,13 @@ function populateRadios(){
 }
 async function selectRadio(id){
   busy=true;
-  for(const control of ['refresh','disconnect'])$(control).disabled=true;
+  $('refresh').disabled=true;
   updateChannelActionButtons();
   $('radioPicker').disabled=true;
   $('switchRadio').disabled=true;
   activeRadio=id;
   renderRadioResponse();
   $('radioPicker').value=id;
-  autoOverview=!pausedRadios.has(id);
   saveSharedPreference('radio.dashboard.selected',id);
   $('protocol').textContent=(meshcoreMode()?'MeshCore':'Meshtastic')+(id.includes(':usb:')?' · USB serial':' · Bluetooth');
   $('channelAdd').open=false;
@@ -3160,7 +3236,7 @@ async function selectRadio(id){
     busy=false;
     $('radioPicker').disabled=false;
     $('switchRadio').disabled=false;
-    for(const control of ['refresh','disconnect','operatorMode'])$(control).disabled=false;
+    for(const control of ['refresh','operatorMode'])$(control).disabled=false;
     updateChannelActionButtons();
   }
   refreshOverview();
@@ -3309,6 +3385,7 @@ async function startDashboard(){
 }
 startDashboard();
 setInterval(refreshSharedDashboard,3000);
+setInterval(refreshRadioStatuses,5000);
 setInterval(refreshOverview,30000);
 </script></html>
 

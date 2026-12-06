@@ -42,7 +42,7 @@ def docker_copies():
 class PackagingTest(unittest.TestCase):
     def test_downloads_include_every_program_file(self):
         needed = program_files("bridge.py") | program_files("dashboard_launcher.py") | program_files("build_release.py")
-        self.assertIn("channel_library.py", needed)
+        self.assertLessEqual({"channel_library.py", "meshcore_ble.py"}, needed)
         self.assertLessEqual(needed | {"index.html", "VERSION", "LICENSE"}, set(build_release.COMMON_FILES))
 
     def test_listed_files_exist(self):

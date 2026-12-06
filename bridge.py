@@ -2,6 +2,7 @@
 """Local dashboard and JSON bridge for MeshCore and Meshtastic radios."""
 import asyncio
 import concurrent.futures
+from dataclasses import dataclass
 import hashlib
 import hmac
 import inspect
@@ -10,19 +11,21 @@ from math import isfinite
 import os
 import re
 from pathlib import Path
+from queue import Queue
 from secrets import randbits
 import signal
 import socket
 import sys
 import threading
-from time import time
+from time import monotonic, time
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from bleak import BleakClient, BleakScanner
+from bleak import BleakScanner
 from meshcore import MeshCore
 from meshcore.events import EventType
+from meshcore_ble import connect_meshcore_ble
 from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore
@@ -67,6 +70,10 @@ REQUEST_TIMEOUT = 65
 # try again.
 CHANNEL_SCAN_TIMEOUT = 240
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
+BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings"}
+BLUETOOTH_CHECK_INTERVAL = 2
+BLUETOOTH_PAUSED = ("This radio was disconnected. Choose Connect and refresh (Connect in Operator Mode) to connect it "
+                    "again.")
 loop = asyncio.new_event_loop()
 radios = {}
 # Connections still opening, by radio. A radio library can't be stopped partway through connecting, so an attempt
@@ -77,14 +84,32 @@ unwanted = set()
 # Disconnects that answered at once while a radio was still connecting, by port or Bluetooth address. Each still
 # takes its turn for the radio, and the requests ahead of it, which were already waiting, don't connect it again.
 disconnecting = {}
+# Disconnects waiting for their turn to close a radio. Each runs as a task of its own, so a Disconnect whose request
+# runs out of time behind a long one, such as a channel library scan, still closes the radio.
+pending_closes = set()
 stopping = False  # Set at exit, so no request opens a radio while the dashboard stops.
 locks = {}
+# Bluetooth radios to reconnect when their link drops, by Bluetooth address. Disconnect removes one.
+bluetooth_targets = {}
+# Bluetooth addresses that Disconnect paused. Nothing connects them again until Connect.
+paused_bluetooth = set()
+# Meshtastic texts not yet read by "Read next inbox message", by radio. They are saved on arrival already.
+meshtastic_inboxes = {}
 node_scans = set()
 DISCOVERY_SECONDS = 12
 DISCOVERY_TYPES = {1: "Companion", 2: "Repeater", 3: "Room server", 4: "Sensor"}
 dashboard = None
 updates = None
 token = None
+
+
+@dataclass
+class BluetoothTarget:
+    """A Bluetooth radio to reconnect if its link drops: which profile, when to try next, and the retry running."""
+    key: tuple[str, str, str]
+    retry_at: float = 0.0
+    failures: int = 0
+    task: asyncio.Task | None = None
 
 
 def profile(value):
@@ -125,7 +150,7 @@ async def release(device):
     if isinstance(device, MeshtasticRadio):
         # Close on a daemon thread with a time limit, so a radio library that never returns can
         # neither hold this radio's lock nor keep the dashboard from exiting.
-        closing = threading.Thread(target=device.close, name="MeshtasticClose", daemon=True)
+        closing = threading.Thread(target=close_meshtastic, args=(device,), name="MeshtasticClose", daemon=True)
         closing.start()
         deadline = time() + CLOSE_TIMEOUT
         while closing.is_alive() and time() < deadline:
@@ -134,6 +159,15 @@ async def release(device):
             print("A Meshtastic radio did not finish disconnecting.", file=sys.stderr, flush=True)
     elif device:
         await device.disconnect()
+
+
+def close_meshtastic(device):
+    try:
+        device.close()
+    except Exception as error:
+        # Bluetooth cleanup has time limits. If the radio still holds the link, its own disconnect finishes the job.
+        reason = str(error) or type(error).__name__
+        print(f"A Meshtastic radio did not finish disconnecting: {reason}", file=sys.stderr, flush=True)
 
 
 def clean(value):
@@ -172,7 +206,7 @@ class Disconnected(RuntimeError):
         super().__init__("The radio was disconnected before it finished connecting.")
 
 
-async def connect(key):
+async def connect(key, *, retry=False):
     # A request that timed out may have left a connection opening on this port or Bluetooth address, as either
     # firmware. Wait for it: the radio can't take a second connection while it is busy with the first.
     while earlier := {other: attempt for other, attempt in connecting.items() if other[1:] == key[1:]}:
@@ -180,12 +214,14 @@ async def connect(key):
         report_failure(earlier.get(key))
     if key[1:] in disconnecting:
         raise Disconnected()  # This request was already waiting for the radio when Disconnect was pressed.
+    if key[1:] in paused_bluetooth:
+        raise RuntimeError(BLUETOOTH_PAUSED)
     if connected(key):
         return radios[key]
     if stopping:
         raise RuntimeError("The dashboard is stopping.")
     attempt = connecting[key] = asyncio.create_task(open_radio(key))
-    attempt.add_done_callback(lambda _: forget(key))
+    attempt.add_done_callback(lambda _: forget(key, retry))
     # Unlike awaiting the attempt, wait() leaves it running if this request times out. Stopping a radio library
     # partway through connecting could leave the Bluetooth link or serial port open with nothing to close it.
     await asyncio.wait([attempt])
@@ -200,23 +236,35 @@ def report_failure(attempt):
         raise RuntimeError(str(error) or type(error).__name__)
 
 
-def forget(key):
+def forget(key, retry=False):
     attempt = connecting.pop(key)
     declined = key in unwanted
     unwanted.discard(key)
     error = None if attempt.cancelled() else attempt.exception()  # Reading it marks a failure as seen.
-    if error is not None and not declined:
+    if error is not None and not declined and not (retry and retried_before(key)):
         # The request that started the connection may have timed out already, so say why it failed here too.
         reason = str(error) or type(error).__name__
         print(f"Could not connect to {':'.join(key)}: {reason}", file=sys.stderr, flush=True)
 
 
+def retried_before(key):
+    """A Bluetooth radio left out of range fails every retry. Say why once, not once a minute. A connection that a
+    request started is still reported: the request may have timed out, and its reason may differ."""
+    target = bluetooth_targets.get(key[1:])
+    return target is not None and target.key == key and target.failures > 0
+
+
 async def open_radio(key):
     """Connect to a radio and keep it in radios. This runs as a task of its own, which nothing cancels."""
     protocol, transport, address = key
+    endpoint = key[1:]
+    target = bluetooth_targets.get(endpoint)
+    if target is not None and target.key != key:
+        # The other firmware profile takes this Bluetooth address over. Stop reconnecting the old one.
+        bluetooth_targets.pop(endpoint)
     await close(key)
     for other in list(radios):
-        if other != key and other[1:] == key[1:]:
+        if other != key and other[1:] == endpoint:
             await close(other)
     if key in unwanted:
         # Closing the old radio can take a while. Don't start a connection that Disconnect or exit already declined.
@@ -226,13 +274,7 @@ async def open_radio(key):
     elif transport == "usb":
         radio = await MeshCore.create_serial(address, default_timeout=4)
     else:
-        client = BleakClient(address, timeout=13, winrt={"use_cached_services": False})
-        try:
-            radio = await MeshCore.create_ble(client=client, default_timeout=4)
-        except Exception:
-            if client.is_connected:
-                await client.disconnect()
-            raise
+        radio = await connect_meshcore_ble(address)
     if key in unwanted:
         await release(radio)
         raise Disconnected()
@@ -243,6 +285,8 @@ async def open_radio(key):
     if protocol == "meshcore":
         radio.set_keep_channel_secrets(False)
     radios[key] = radio
+    if transport == "ble":
+        bluetooth_targets.setdefault(endpoint, BluetoothTarget(key))
     return radio
 
 
@@ -251,12 +295,14 @@ async def open_meshtastic(key):
     radio that never finishes connecting would keep the dashboard from stopping."""
     _, transport, address = key
     on_message = journal_received(":".join(key))
+    # Texts not read yet stay queued for the next connection to this radio.
+    messages = meshtastic_inboxes.setdefault(key, Queue())
     opened = concurrent.futures.Future()
     opened.set_running_or_notify_cancel()  # Once started, a connection attempt can't be stopped.
 
     def run():
         try:
-            opened.set_result(MeshtasticRadio(transport, address, on_message))
+            opened.set_result(MeshtasticRadio(transport, address, on_message, messages=messages))
         except Exception as error:
             opened.set_exception(error)
         except BaseException:
@@ -275,6 +321,63 @@ def journal_received(radio):
             return message
         return dashboard.record_radio_result(radio, "get_msg", {}, message)
     return save
+
+
+def skip_background_read(key):
+    """Automatic reads leave alone a Bluetooth radio that Disconnect paused, or that is reconnecting by itself."""
+    endpoint = key[1:]
+    target = bluetooth_targets.get(endpoint)
+    return endpoint in paused_bluetooth or (target is not None and (target.key != key or not connected(key)))
+
+
+async def retry_bluetooth(endpoint, target):
+    """Reconnect a Bluetooth radio whose link dropped. This goes through connect() like a request, so it never
+    overlaps a request or another connection, and Disconnect or exit stops it the same way."""
+    async with locks.setdefault(endpoint, asyncio.Lock()):
+        if bluetooth_targets.get(endpoint) is not target or connected(target.key) or not may_reconnect():
+            return
+        try:
+            await connect(target.key, retry=True)
+        except Exception:
+            target.failures += 1
+            target.retry_at = monotonic() + min(60, 4 * 2 ** min(target.failures - 1, 4))
+
+
+def may_reconnect():
+    """No retry starts once the dashboard is stopping or restarting for an update. Asking doesn't hold up the
+    update: it waits only for browser requests."""
+    if stopping:
+        return False
+    with updates.operation() as allowed:
+        return allowed
+
+
+async def watch_bluetooth_connections():
+    """Retry Bluetooth radios whose link dropped, until Disconnect or exit."""
+    while not stopping:
+        await asyncio.sleep(BLUETOOTH_CHECK_INTERVAL)
+        now = monotonic()
+        for endpoint, target in bluetooth_targets.items():
+            if target.task is not None and not target.task.done():
+                continue
+            if connected(target.key):
+                target.failures = 0
+                target.retry_at = 0.0
+            elif now >= target.retry_at and not locks.setdefault(endpoint, asyncio.Lock()).locked():
+                target.task = asyncio.create_task(retry_bluetooth(endpoint, target))
+
+
+def radio_status(key):
+    """What the page shows for a radio: connected, reconnecting by itself, or paused by Disconnect."""
+    is_connected = connected(key)
+    endpoint = key[1:] if key else None
+    paused = endpoint in paused_bluetooth
+    target = bluetooth_targets.get(endpoint)
+    return {
+        "connected": is_connected,
+        "reconnecting": not is_connected and not paused and target is not None and target.key == key,
+        "manual_disconnect": paused,
+    }
 
 
 async def read_meshcore_slot(commands, channel_idx):
@@ -439,13 +542,23 @@ async def scan_nodes(key):
             radio.unsubscribe(subscription)
 
 
-async def execute(key, action, args):
-    if action == "scan_nodes":
-        return await scan_nodes(key)
+async def execute(key, action, args, *, background=False, resume=False):
+    endpoint = key[1:]
     if action == "disconnect":
         return await disconnect(key)
+    if action == "overview" and resume and not background:
+        paused_bluetooth.discard(endpoint)  # Connect resumes a Bluetooth radio that Disconnect paused.
+    if background and skip_background_read(key):
+        return {"skipped": True}
+    if endpoint in paused_bluetooth:
+        # Say so at once, instead of after waiting for the radio behind a connection that Disconnect declined.
+        raise RuntimeError(BLUETOOTH_PAUSED)
+    if action == "scan_nodes":
+        return await scan_nodes(key)
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
-    async with locks.setdefault(key[1:], asyncio.Lock()):
+    async with locks.setdefault(endpoint, asyncio.Lock()):
+        if background and skip_background_read(key):
+            return {"skipped": True}
         if action in {"get_lora_settings", "set_lora_settings"}:
             return await meshtastic_lora_settings(key, action, args)
         if action in CHANNEL_LIBRARY_ACTIONS:
@@ -473,17 +586,33 @@ async def execute(key, action, args):
 
 async def disconnect(key):
     port = key[1:]
+    if key[1] == "ble":
+        # Stop reconnecting it by itself until Connect. Record this at once, even while a connection holds the lock.
+        paused_bluetooth.add(port)
+        bluetooth_targets.pop(port, None)
     if attempts := opening(key):
         # Don't wait for a radio that is still connecting, or for its lock. It is closed as soon as it connects.
         unwanted.update(attempts)
         turn = asyncio.create_task(take_turn(port))
         disconnecting.setdefault(port, set()).add(turn)
         return {"connected": False}
+    task = asyncio.create_task(close_in_turn(key))
+    pending_closes.add(task)
+    task.add_done_callback(pending_closes.discard)
+    # If this request runs out of time waiting for its turn, the close still happens once the radio is free.
+    await asyncio.shield(task)
+    return {"connected": False}
+
+
+async def close_in_turn(key):
+    """Close every radio on this port or Bluetooth address once it is this Disconnect's turn."""
+    port = key[1:]
     async with locks.setdefault(port, asyncio.Lock()):
-        await close(key)
+        for other in list(radios):
+            if other[1:] == port:  # Either firmware profile: Disconnect frees the port or Bluetooth link.
+                await close(other)
     # A request ahead of this one may have started a connection that is still opening. Close it once it connects.
     unwanted.update(opening(key))
-    return {"connected": False}
 
 
 async def take_turn(port):
@@ -852,7 +981,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": str(exc)}, 400)
         if parsed.path == "/api/catalog":
             return self.reply(catalog(key[0] if key else "meshcore"))
-        status = {"connected": connected(key)}
+        status = radio_status(key)
         if key:
             status.update(address=key[2], protocol=key[0])
         return self.reply(status)
@@ -917,12 +1046,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(update_dashboard(request))
             action = request["action"]
             args = request.get("args", {})
+            background = request.get("background") is True
+            resume = request.get("resume") is True
+            if background and action not in BACKGROUND_ACTIONS:
+                raise ValueError("Only automatic overview, inbox, and LoRa settings reads can run in the background.")
             key = profile(active_profile(request.get("radio")))
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
             changes_radio = action in {"load_library_channel", "unload_library_channel", "set_lora_settings"}
             if (transmits or changes_radio or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
                 raise ValueError("Confirm this action before sending it to the radio.")
-            work = asyncio.run_coroutine_threadsafe(execute(key, action, args), loop)
+            work = asyncio.run_coroutine_threadsafe(execute(key, action, args, background=background, resume=resume),
+                                                    loop)
             try:
                 result = work.result(timeout=CHANNEL_SCAN_TIMEOUT if action == "scan_channel_library" else REQUEST_TIMEOUT)
             except TimeoutError:
@@ -935,6 +1069,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def timed_out(key, action):
     """Say what to check when a radio request runs out of time."""
+    if action == "disconnect":
+        # Its close goes on waiting for its turn.
+        return ("The radio is busy with another request, such as a channel library scan, and disconnects as soon as "
+                "that finishes.")
     # This runs on the request's thread while the radio loop adds and removes connections, so look at a copy.
     if any(other[1:] == key[1:] for other in tuple(connecting)):
         # The connection goes on, and the next request uses the radio once it is ready.
@@ -953,7 +1091,7 @@ async def disconnect_radios():
     # Radios still connecting are closed when they finish, if the dashboard is still running then. Callers stop
     # waiting after a few seconds, and the connection threads never delay exit.
     global stopping
-    stopping = True  # Requests still waiting for a radio fail instead of opening it again.
+    stopping = True  # Requests and Bluetooth retries still waiting for a radio fail instead of opening it again.
     unwanted.update(connecting)
     await asyncio.gather(*(close(key) for key in list(radios)), return_exceptions=True)
     if connecting:
@@ -995,6 +1133,7 @@ def run_server():
 
         updates = UpdateManager(DATA_DIR, Path(handover) if handover else None,
                                 Path(activation) if activation else None, dashboard.backup, restart)
+        watcher = asyncio.run_coroutine_threadsafe(watch_bluetooth_connections(), loop)
         for address in SIGN_IN_URLS:
             print(f"Dashboard: {address}/#token={quote(token, safe='')}", flush=True)
         try:
@@ -1005,6 +1144,8 @@ def run_server():
                 closing.result(timeout=5)
             except TimeoutError:
                 closing.cancel()
+        finally:
+            watcher.cancel()
     return RESTART_EXIT_CODE if restart_requested.is_set() else 0
 
 

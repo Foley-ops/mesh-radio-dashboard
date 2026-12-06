@@ -39,6 +39,12 @@ class PageTest(unittest.TestCase):
         self.assertIn("client=randomId();", PAGE)
         self.assertEqual(PAGE.count("randomId()"), 4)  # The helper and its three uses.
 
+    def test_status_polls_wait_for_the_access_key(self):
+        # The page asks every radio's status every 5 s. Without the key the dashboard would log each refusal.
+        poll = re.search(r"(?ms)^async function refreshRadioStatuses\(\)\{.*?^\}", PAGE)
+        self.assertIsNotNone(poll, "refreshRadioStatuses() is missing")
+        self.assertIn("!$('authPanel').hidden)return;", poll.group())
+
 
 if __name__ == "__main__":
     unittest.main()
