@@ -584,6 +584,8 @@ async def execute(key, action, args, *, background=False, resume=False):
             library = ChannelLibrary(dashboard, key, await connect(key))
             if action == "scan_channel_library":
                 return await library.scan()
+            if action == "read_library_slot":
+                return await library.verify_slot(args["slot"])
             if action == "unload_library_channel":
                 return await library.change(args["slot"], args["expected"])
             return await library.change(args["slot"], args["expected"], args["channel_id"])
