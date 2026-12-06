@@ -170,10 +170,57 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #notice{min-height:0;margin:0 0 16px;padding:10px 13px;background:#162638;border:1px solid var(--line);border-radius:8px}
 #notice:empty{display:none}
 #notice.error{background:#3a252b;border-color:#844851;color:#ffccc7}
+#inboxPollNotice{margin:0 0 16px;padding:10px 13px;background:var(--tone-bg);color:var(--tone);border:1px solid var(--tone-line);border-radius:8px;white-space:pre-line}
+#inboxPollNotice:empty{display:none}
 #overview{gap:19px}
 #overview[hidden]{display:none}
 .overview-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;grid-column:1/-1}
 .overview-heading h2{margin:0;font-size:1.18rem}
+.overview-actions{gap:8px 12px}
+.overview-actions button{padding:7px 10px;min-height:37px;font-size:.83rem}
+.overview-actions button[aria-pressed=true]{background:#173638;border-color:#387166;color:#b7ffe8}
+.overview-content,.fleet-overview{display:grid;grid-column:1/-1;gap:12px;min-width:0}
+#overview [hidden]{display:none}
+.fleet-radio{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;color:var(--text)}
+.fleet-summary{
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto 12px;
+  grid-template-areas:"name status time chevron" "metrics metrics metrics metrics";
+  align-items:center;align-content:center;gap:8px 16px;padding:11px 16px;min-height:116px;border-radius:10px
+}
+.fleet-summary:hover{background:#16283a}
+.fleet-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.fleet-summary::-webkit-details-marker{display:none}
+.fleet-summary::after{
+  content:"";grid-area:chevron;justify-self:center;width:7px;height:7px;
+  border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg)
+}
+.fleet-radio[open]>.fleet-summary{border-radius:10px 10px 0 0}
+.fleet-radio[open]>.fleet-summary::after{transform:rotate(225deg)}
+.fleet-name{grid-area:name}
+.fleet-name,.fleet-name strong{display:block;min-width:0;overflow-wrap:anywhere}
+.fleet-name small,.fleet-time{font: .74rem/1.45 var(--mono);color:var(--muted)}
+.fleet-summary .status{grid-area:status;justify-self:start;white-space:nowrap}
+.fleet-time{grid-area:time;justify-self:end}
+.fleet-metrics{
+  grid-area:metrics;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(8.3rem,100%),1fr));
+  gap:8px 14px;min-width:0;border-top:1px solid var(--line);padding-top:7px
+}
+.fleet-metric{display:grid;justify-items:start;gap:3px;min-width:0;color:var(--muted);font-size:.75rem}
+.fleet-metric strong{
+  max-width:100%;overflow-wrap:anywhere;padding:2px 6px;border-radius:4px;
+  background:var(--tone-bg);color:var(--tone);font:650 .83rem/1.35 var(--mono)
+}
+.fleet-detail{display:grid;gap:12px;padding:15px 16px;border-top:1px solid var(--line);background:var(--surface-inset);border-radius:0 0 10px 10px}
+.fleet-detail .telemetry-grid,.fleet-detail .readings-grid{grid-column:1/-1}
+.fleet-detail .telemetry-grid{grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr))}
+.fleet-empty{margin:0;color:var(--muted);font-size:.86rem}
+@media(max-width:550px){
+  .fleet-summary{
+    grid-template-columns:minmax(0,1fr) auto 12px;
+    grid-template-areas:"name status chevron" "time time time" "metrics metrics metrics";gap:8px 12px
+  }
+  .fleet-time{justify-self:start}
+}
 .snapshot{display:flex;align-items:center;gap:7px;font: .78rem/1.4 var(--mono)}
 .snapshot::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:var(--tone)}
 .telemetry-grid{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:12px}
@@ -237,6 +284,22 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #libraryPlacement h2{margin-bottom:9px}
 #libraryPlacement .row{justify-content:flex-end}
 @media(max-width:830px){.channel-manager{grid-template-columns:1fr}}
+.radio-settings-board{display:grid;gap:12px;margin-top:14px}
+.radio-settings-board[hidden],.radio-settings-board [hidden]{display:none}
+.radio-settings-board>.row,.radio-settings-card>.row{justify-content:space-between}
+.radio-settings-board h2,.radio-settings-card h3{margin:0}
+.radio-settings-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(19rem,100%),1fr));gap:12px;align-items:start}
+.radio-settings-card{min-width:0;padding:14px 16px}
+.radio-settings-card h3{font-size:1rem;overflow-wrap:anywhere}
+.radio-settings-card .status{white-space:nowrap}
+.radio-settings-meta{margin:5px 0;color:var(--muted);font-size:.8rem}
+.radio-settings-meta:empty,.radio-settings-note:empty{display:none}
+.radio-settings-note{margin:6px 0 0;font-size:.85rem}
+.radio-settings-fields section{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.radio-settings-fields h4{margin:0 0 7px;font-size:.85rem}
+.radio-settings-fields dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 12px;font-size:.83rem}
+.radio-settings-fields dt{overflow-wrap:anywhere}
+.radio-settings-fields dd{font-weight:600}
 .operator-panel .bubbles,.chat .bubbles{background:var(--surface-inset)}
 .chat{grid-template-rows:auto auto minmax(210px,1fr) auto;gap:8px}
 .chat .bubbles{border:1px solid var(--line);padding:13px;border-radius:8px}
@@ -358,14 +421,37 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
   <button id="operatorMode" type="button" disabled aria-pressed="false" aria-controls="operator">Operator Mode</button>
 </div>
 <div id="notice" role="status"></div>
+<div id="inboxPollNotice" role="status" data-tone="warning"></div>
 <section id="overview" class="grid" aria-labelledby="overviewHeading" hidden>
   <div class="overview-heading">
     <h2 id="overviewHeading">Radio overview</h2>
-    <p id="overviewSnapshot" class="snapshot" data-tone="neutral"></p>
+    <div class="overview-actions row">
+      <p id="overviewSnapshot" class="snapshot" data-tone="neutral"></p>
+      <button id="viewAllRadios" type="button" aria-pressed="false" aria-controls="allRadiosOverview">View all radios</button>
+      <button id="refreshAllOverview" type="button" hidden>Refresh all</button>
+    </div>
   </div>
-  <div id="telemetry" class="telemetry-grid"></div>
-  <div id="overviewReadings" class="readings-grid"></div>
+  <div id="selectedOverview" class="overview-content">
+    <div id="telemetry" class="telemetry-grid"></div>
+    <div id="overviewReadings" class="readings-grid"></div>
+  </div>
+  <div id="allRadiosOverview" class="fleet-overview" hidden></div>
 </section>
+<template id="overviewRadioTemplate">
+  <details class="fleet-radio">
+    <summary class="fleet-summary">
+      <span class="fleet-name"><strong></strong><small></small></span>
+      <span class="status" data-tone="neutral"></span>
+      <span class="fleet-metrics"></span>
+      <span class="fleet-time"></span>
+    </summary>
+    <div class="fleet-detail">
+      <p class="fleet-empty">No readings yet.</p>
+      <div class="telemetry-grid"></div>
+      <div class="readings-grid"></div>
+    </div>
+  </details>
+</template>
 <section id="channelManager" class="channel-manager" aria-label="Channel library" hidden>
   <p id="channelManagerStatus" class="channel-manager-status muted" role="status"></p>
   <article class="card">
@@ -431,13 +517,28 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     <button class="primary" id="saveLoraSettings" type="submit" disabled>Save LoRa settings</button>
   </form>
 </section>
-<section id="controls" class="grid" hidden style="display:none"><div class="card"><h2 id="section"></h2><label>Command<select id="command"></select></label><form id="form"><div id="fields"></div><button class="primary" id="run">Run command</button></form></div><div class="card response-card">
+<section id="controls" class="grid" hidden style="display:none"><div class="card"><h2 id="section"></h2><p id="settingsEditTarget" class="muted" hidden></p><label>Command<select id="command"></select></label><form id="form"><div id="fields"></div><button class="primary" id="run">Run command</button></form></div><div class="card response-card">
   <h2>Radio response</h2>
   <p id="responseCommand" class="response-command" hidden></p>
   <p id="responseStatus" class="response-status muted" role="status">Run a command to see its response.</p>
   <div id="responseBody"></div>
   <details id="responseRaw" class="response-raw" hidden><summary>Raw JSON</summary><pre id="response"></pre></details>
 </div></section>
+<section id="currentRadioSettings" class="radio-settings-board" aria-labelledby="currentRadioSettingsHeading" hidden>
+  <div class="row">
+    <h2 id="currentRadioSettingsHeading">Current settings for all radios</h2>
+    <button id="refreshRadioSettings" type="button">Refresh settings</button>
+  </div>
+  <div id="radioSettingsPanels" class="radio-settings-panels"></div>
+</section>
+<template id="radioSettingsTemplate">
+  <article class="card radio-settings-card">
+    <div class="row"><h3></h3><span class="status" data-tone="neutral"></span></div>
+    <p class="radio-settings-meta"></p>
+    <div class="radio-settings-fields"></div>
+    <p class="radio-settings-note muted"></p>
+  </article>
+</template>
 <section id="messenger" aria-label="Messages">
   <details id="messageSearch" class="card message-search"><summary>Search messages</summary></details>
   <aside class="card">
@@ -525,6 +626,8 @@ const $=id=>document.getElementById(id);
 const cards={send_appstart:'Node profile',send_device_query:'Firmware and hardware',get_bat:'Battery and storage',get_stats_radio:'Radio signal',get_stats_core:'System health',get_stats_packets:'Packet activity'};
 const pretty=s=>s.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 const operatorModePreference='radio.dashboard.operatorMode';
+const overviewAllPreference='radio.dashboard.overviewAll';
+let overviewAll=localStorage.getItem(overviewAllPreference)==='true';
 let commands=[], selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview',
   busy=false;
 let automaticRadioRead=false, pendingChannelChange=null;
@@ -543,12 +646,14 @@ const pausedRadios=new Set(),manuallyDisconnectedRadios=new Set(),disconnectingR
 const reconnectingRadios=new Set();
 const radioPaused=id=>pausedRadios.has(id)||manuallyDisconnectedRadios.has(id)||disconnectingRadios.has(id);
 const overviewByRadio=new Map(),overviewReads=new Map(),radioConnections=new Map();
+const overviewPanels=new Map();
 const keepRadiosPreference='radio.dashboard.keepOthersRefreshed';
 $('keepRadiosRefreshed').checked=localStorage.getItem(keepRadiosPreference)==='true';
 const receiveBothPreference='radio.dashboard.receiveFromBoth';
 $('receiveFromBoth').checked=localStorage.getItem(receiveBothPreference)==='true';
 const receiveFromAll=()=>profiles.length>1&&$('receiveFromBoth').checked;
 const receivingRadios=new Set(),inboxChecks=new Map(),unreadByRadio=new Map();
+const inboxPollErrors=new Map();
 const sharedInboxes=new Map();
 let sharedReady=false,sharedRevision=-1,reportedRevision=-1,sharedSyncing=false;
 let preferenceWrites=Promise.resolve();
@@ -776,6 +881,24 @@ function openRadioResponse(id,action){
   renderRadioResponse();
   return entry;
 }
+function radioCommandError(data){
+  const reason=data?.reason||data?.code_string;
+  const explanations={
+    timeout:'The radio did not reply in time.',
+    no_event_received:'The radio did not reply in time.',
+    ERR_CODE_UNSUPPORTED_CMD:'This radio does not support the command.',
+    ERR_CODE_NOT_FOUND:'The requested item was not found on the radio.',
+    ERR_CODE_TABLE_FULL:'The radio has no space for another entry.',
+    ERR_CODE_BAD_STATE:'The radio could not run the command in its current state.',
+    ERR_CODE_FILE_IO_ERROR:'The radio could not read or save its data.',
+    ERR_CODE_ILLEGAL_ARG:'One of the values is outside the range the radio accepts.'
+  };
+  if(typeof reason==='string'&&Object.hasOwn(explanations,reason))return explanations[reason];
+  if(typeof data?.error==='string'&&data.error.trim())return data.error.trim();
+  if(typeof reason==='string'&&reason.trim())return 'The radio rejected the command. '+reason.trim();
+  if(Number.isInteger(data?.error_code))return 'The radio rejected the command (error '+data.error_code+').';
+  return 'The radio rejected the command.';
+}
 function renderRadioResponse(){
   const entry=radioResponses.get(activeRadio);
   const command=$('responseCommand'),status=$('responseStatus'),body=$('responseBody'),raw=$('responseRaw');
@@ -806,16 +929,7 @@ function renderRadioResponse(){
   }
   if(event==='command_error'){
     status.className='response-status error';
-    const reason=data?.reason;
-    const explanations={
-      ERR_CODE_UNSUPPORTED_CMD:'This radio does not support the command.',
-      ERR_CODE_NOT_FOUND:'The requested item was not found on the radio.',
-      ERR_CODE_TABLE_FULL:'The radio has no space for another entry.',
-      ERR_CODE_BAD_STATE:'The radio could not run the command in its current state.',
-      ERR_CODE_FILE_IO_ERROR:'The radio could not read or save its data.',
-      ERR_CODE_ILLEGAL_ARG:'One of the values is outside the range the radio accepts.'
-    };
-    status.textContent=explanations[reason]||(reason?'The radio rejected the command. '+reason:'The radio rejected the command.');
+    status.textContent=radioCommandError(data);
   }else{
     const summaries={
       command_ok:'The radio accepted the command.',message_sent:'The radio accepted the message.',
@@ -871,7 +985,7 @@ function readingTone(key,value,data){
   return 'neutral';
 }
 const readingHealth={good:'Good',warning:'Warning',bad:'Poor'};
-function addTelemetryTile({title,value,unit='',detail,tone='neutral',fill,signal,estimated=false}){
+function addTelemetryTile(target,{title,value,unit='',detail,tone='neutral',fill,signal,estimated=false}){
   const tile=document.createElement('article'),head=document.createElement('header');
   const heading=document.createElement('h3'),health=document.createElement('span');
   const number=document.createElement('div'),unitsLabel=document.createElement('span');
@@ -905,47 +1019,49 @@ function addTelemetryTile({title,value,unit='',detail,tone='neutral',fill,signal
   caption.className='telemetry-detail';
   caption.textContent=detail;
   tile.append(head,number,indicator,caption);
-  $('telemetry').append(tile);
+  target.append(tile);
 }
-function renderTelemetry(data,charge){
-  $('telemetry').replaceChildren();
+function renderTelemetry(target,data,charge,meshcore){
+  target.replaceChildren();
   const battery=data.get_bat?.data||{},radio=data.get_stats_radio?.data||{};
   const packets=data.get_stats_packets?.data||{},metrics=data.get_stats_core?.data||{};
   const voltage=Number.isFinite(charge.level)&&charge.level>0?(charge.level/1000).toFixed(2)+' V':'';
   const batterySource=charge.percent===null?'Charge unavailable':charge.estimated?'Estimated from recent voltage':'Reported by radio';
-  addTelemetryTile({title:'Battery charge',value:charge.percent,unit:'%',fill:charge.percent,tone:charge.tone,
+  addTelemetryTile(target,{title:'Battery charge',value:charge.percent,unit:'%',fill:charge.percent,tone:charge.tone,
     estimated:charge.estimated,detail:[batterySource,voltage].filter(Boolean).join(' · ')});
-  if(!meshcoreMode()){
+  if(!meshcore){
     for(const [title,value] of [['Channel use',radio.channel_utilization],['Transmit airtime',metrics.tx_air_utilization]]){
-      addTelemetryTile({title,value,unit:'%',fill:value??null,
+      addTelemetryTile(target,{title,value,unit:'%',fill:value??null,
         detail:Number.isFinite(value)?'Reported by radio':'Unavailable'});
     }
     return;
   }
   const free=storageFreePercent(data);
-  addTelemetryTile({title:'Storage available',value:free,unit:'%',fill:free,
+  addTelemetryTile(target,{title:'Storage available',value:free,unit:'%',fill:free,
     detail:free===null?'Unavailable':responseNumbers.format(battery.used_kb)+' of '+responseNumbers.format(battery.total_kb)+' KB used',
     tone:readingTone('storage_free',free,data)});
   const signalTone=readingTone('last_rssi',radio.last_rssi,data);
   const rssi=signalTone==='neutral'?null:radio.last_rssi;
   const signal=rssi===null?0:Math.max(1,Math.min(5,Math.ceil((rssi+120)/8)));
-  addTelemetryTile({title:'Last packet signal',value:rssi,unit:'dBm',signal,tone:signalTone,
+  addTelemetryTile(target,{title:'Last packet signal',value:rssi,unit:'dBm',signal,tone:signalTone,
     detail:rssi===null?'No signal reported':Number.isFinite(radio.last_snr)?radio.last_snr+' dB SNR':'Received signal strength'});
   const activity=[Number.isFinite(packets.sent)?responseNumbers.format(packets.sent)+' sent':'',
     Number.isFinite(packets.recv_errors)?responseNumbers.format(packets.recv_errors)+' receive errors':''].filter(Boolean);
-  addTelemetryTile({title:'Packets received',value:packets.recv,detail:activity.join(' · ')||
+  addTelemetryTile(target,{title:'Packets received',value:packets.recv,detail:activity.join(' · ')||
     (Number.isFinite(packets.recv)?'Radio packet counter':'Unavailable')});
 }
 function showCards(data={},charge=batteryReading(data)){
-  const readings=$('overviewReadings');
-  readings.replaceChildren();
-  renderTelemetry(data,charge);
+  renderRadioReadings($('telemetry'),$('overviewReadings'),data,charge,meshcoreMode());
   updateOverviewStatus();
+}
+function renderRadioReadings(telemetry,readings,data,charge,meshcore){
+  readings.replaceChildren();
+  renderTelemetry(telemetry,data,charge,meshcore);
   for(const [id,title] of Object.entries(cards)){
     const box=document.createElement('article'),h=document.createElement('h3'),dl=document.createElement('dl');
     box.className='card reading-card';h.textContent=title;box.append(h);
     const result=data[id],values=result?.data;
-    if(!meshcoreMode()&&id==='get_stats_packets'&&!result)continue;
+    if(!meshcore&&id==='get_stats_packets'&&!result)continue;
     if(result?.event!=='command_error'&&values&&typeof values==='object'&&Object.keys(values).length){
       const entries=Object.entries(values);
       if(id==='get_bat'&&charge.estimated)entries.splice(1,0,['battery_percent',charge.percent]);
@@ -1000,6 +1116,8 @@ function tab(group){
   $('messenger').style.display=group==='Messages'?'grid':'none';
   $('nearbyNodes').hidden=group!=='Nearby nodes';
   $('channelManager').hidden=group!=='Channels';
+  $('currentRadioSettings').hidden=group!=='Settings';
+  $('settingsEditTarget').hidden=group!=='Settings';
   $('loraSettings').hidden=group!=='Settings'||!activeRadio.startsWith('meshtastic:');
   const operator=group==='Operator Mode';
   $('operator').hidden=!operator;
@@ -1011,9 +1129,14 @@ function tab(group){
   if(group==='Messages'){markMessagesRead();renderChat();return;}
   if(group==='Channels'){showChannelLibrary();return;}
   if(group==='Nearby nodes'){renderNearbyNodes();return;}
-  if(group==='Overview')return;
+  if(group==='Overview'){
+    updateOverviewMode();
+    if(overviewAll)refreshAllOverview();
+    return;
+  }
   if(!$('loraSettings').hidden)showLoRaSettings();
-  $('section').textContent=group;
+  if(group==='Settings')refreshFleetSettings();
+  $('section').textContent=group==='Settings'?'Edit settings':group;
   $('command').replaceChildren(...commands.filter(c=>c.group===group).map(c=>new Option(c.label,c.id)));
   form();
 }
@@ -1194,6 +1317,226 @@ function updateOverviewStatus(){
   else if(state.tone==='warning'||state.tone==='bad')label=state.label;
   setIndicator($('overviewSnapshot'),label,state.tone);
 }
+const radioEndpoint=id=>id.slice(id.indexOf(':')+1);
+function overviewProfiles(){
+  const endpoints=new Map();
+  const priority=id=>{
+    if(radioConnections.get(id)===true&&!radioPaused(id))return 3;
+    if(reconnectingRadios.has(id))return 2;
+    return id===activeRadio?1:0;
+  };
+  for(const profile of profiles){
+    const endpoint=radioEndpoint(profile.id),existing=endpoints.get(endpoint);
+    if(!existing||priority(profile.id)>priority(existing.id))endpoints.set(endpoint,profile);
+  }
+  return endpoints;
+}
+const fleetSettingsCache=new Map(),fleetSettingsReads=new Map(),fleetSettingsPanels=new Map();
+function canReadFleetSettings(id){
+  return radioConnections.get(id)!==false&&!radioPaused(id)&&!reconnectingRadios.has(id)&&!operatorIsWorking(id)
+    &&(id!==activeRadio||!loraWorking&&(!(busy||chatBusy)||automaticRadioRead));
+}
+function renderSettingSections(container,sections){
+  const contents=[];
+  for(const {name,fields} of sections){
+    if(!fields.length)continue;
+    const section=document.createElement('section'),heading=document.createElement('h4'),list=document.createElement('dl');
+    heading.textContent=name;
+    for(const {label,value} of fields){
+      const term=document.createElement('dt'),description=document.createElement('dd');
+      term.textContent=label;
+      description.textContent=typeof value==='boolean'?(value?'On':'Off'):value;
+      list.append(term,description);
+    }
+    section.append(heading,list);
+    contents.push(section);
+  }
+  container.replaceChildren(...contents);
+}
+function renderFleetSettings(){
+  if(selected!=='Settings')return;
+  const list=$('radioSettingsPanels'),endpoints=overviewProfiles();
+  const editTarget=radioName();
+  $('settingsEditTarget').textContent=activeRadio?'Selected radio · '+editTarget:'';
+  for(const [endpoint,panel] of fleetSettingsPanels){
+    if(endpoints.has(endpoint))continue;
+    panel.card.remove();
+    fleetSettingsPanels.delete(endpoint);
+  }
+  let index=0;
+  for(const [endpoint,{id}] of endpoints){
+    if(!fleetSettingsPanels.has(endpoint)){
+      const card=$('radioSettingsTemplate').content.firstElementChild.cloneNode(true);
+      fleetSettingsPanels.set(endpoint,{card,name:card.querySelector('h3'),status:card.querySelector('.status'),
+        meta:card.querySelector('.radio-settings-meta'),note:card.querySelector('.radio-settings-note'),fields:card.querySelector('.radio-settings-fields')});
+    }
+    const panel=fleetSettingsPanels.get(endpoint),cached=fleetSettingsCache.get(endpoint);
+    const {sections,checkedAt,error}=cached?.id===id?cached:{};
+    const state=connectionState(id),reading=fleetSettingsReads.has(endpoint);
+    panel.name.textContent=radioName(id);
+    setIndicator(panel.status,state.label,state.tone);
+    const protocol=id.startsWith('meshcore:')?'MeshCore':'Meshtastic';
+    panel.meta.textContent=[protocol,checkedAt?'Last read '+checkedAt.toLocaleTimeString():null].filter(Boolean).join(' · ');
+    const disconnected=radioConnections.get(id)===false;
+    const offline=disconnected||radioPaused(id)||reconnectingRadios.has(id);
+    panel.note.classList.toggle('error',Boolean(!reading&&!offline&&error));
+    if(reading)panel.note.textContent='Reading settings…';
+    else if(reconnectingRadios.has(id))panel.note.textContent='Waiting for the radio to reconnect.';
+    else if(radioPaused(id)||disconnected)panel.note.textContent='Connect this radio to refresh its settings.';
+    else if(error)panel.note.textContent=error;
+    else panel.note.textContent=sections?.some(section=>section.fields.length)?'':'No settings reported yet.';
+    if(panel.sections!==sections){
+      renderSettingSections(panel.fields,sections||[]);
+      panel.sections=sections;
+    }
+    if(list.children[index]!==panel.card)list.insertBefore(panel.card,list.children[index]??null);
+    index++;
+  }
+  $('refreshRadioSettings').disabled=![...endpoints.values()].some(({id})=>
+    canReadFleetSettings(id)&&!fleetSettingsReads.has(radioEndpoint(id)));
+}
+function readFleetSettings(id,{afterPending=false}={}){
+  if(selected!=='Settings'||!canReadFleetSettings(id))return;
+  const endpoint=radioEndpoint(id);
+  if(overviewProfiles().get(endpoint)?.id!==id)return;
+  const pending=fleetSettingsReads.get(endpoint);
+  if(pending)return afterPending?pending.then(()=>readFleetSettings(id)):pending;
+  const read=api('/api/action',{action:'get_radio_settings',args:{},background:true},id).then(result=>{
+    if(result.skipped||radioPaused(id))return;
+    const sections=result.data?.sections;
+    if(result.event!=='radio_settings'||!Array.isArray(sections))throw Error('The radio did not return settings.');
+    fleetSettingsCache.set(endpoint,{id,sections,checkedAt:new Date()});
+  }).catch(error=>{
+    if(radioPaused(id))return;
+    const prior=fleetSettingsCache.get(endpoint);
+    fleetSettingsCache.set(endpoint,{...(prior?.id===id?prior:{}),id,error:'Could not refresh settings. '+error.message});
+  }).finally(()=>{
+    fleetSettingsReads.delete(endpoint);
+    renderFleetSettings();
+    const current=overviewProfiles().get(endpoint)?.id;
+    if(current&&current!==id)readFleetSettings(current);
+  });
+  fleetSettingsReads.set(endpoint,read);
+  renderFleetSettings();
+  return read;
+}
+function refreshFleetSettings(){
+  if(selected!=='Settings')return;
+  for(const {id} of overviewProfiles().values())readFleetSettings(id);
+  renderFleetSettings();
+}
+$('refreshRadioSettings').onclick=refreshFleetSettings;
+function updateOverviewMode(){
+  $('overviewHeading').textContent=overviewAll?'All radios':'Radio overview';
+  $('viewAllRadios').setAttribute('aria-pressed',String(overviewAll));
+  $('refreshAllOverview').hidden=!overviewAll;
+  $('allRadiosOverview').hidden=!overviewAll;
+  $('selectedOverview').hidden=overviewAll;
+  $('overviewSnapshot').hidden=overviewAll;
+  if(overviewAll)renderAllRadiosOverview();
+  else{
+    const snapshot=overviewByRadio.get(activeRadio);
+    showCards(snapshot?.data,snapshot?.battery);
+  }
+}
+function overviewUptime(seconds){
+  const minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60),days=Math.floor(hours/24);
+  if(days)return `${days}d ${hours%24}h`;
+  if(hours)return `${hours}h ${minutes%60}m`;
+  if(minutes)return `${minutes}m`;
+  return `${Math.floor(seconds)}s`;
+}
+function overviewMetrics(snapshot,meshcore){
+  if(!snapshot)return [];
+  const {data,battery}=snapshot,metrics=[];
+  if(Number.isFinite(battery.percent)){
+    metrics.push(['Battery',(battery.estimated?'≈':'')+responseNumbers.format(battery.percent)+'%',battery.tone]);
+  }
+  if(Number.isFinite(battery.level)&&battery.level>0){
+    metrics.push(['Voltage',(battery.level/1000).toFixed(2)+' V','neutral']);
+  }
+  const radio=data.get_stats_radio?.data||{},system=data.get_stats_core?.data||{};
+  if(meshcore){
+    const free=storageFreePercent(data);
+    if(free!==null){
+      const {used_kb:used,total_kb:total}=data.get_bat.data;
+      metrics.push(['Storage used',responseNumbers.format(used)+' / '+responseNumbers.format(total)+' KB',capacityTone(free)]);
+    }
+    const signal=readingTone('last_rssi',radio.last_rssi,data);
+    if(signal!=='neutral')metrics.push(['Last signal',responseNumbers.format(radio.last_rssi)+' dBm',signal]);
+    const received=data.get_stats_packets?.data?.recv;
+    if(Number.isFinite(received)&&received>=0)metrics.push(['Packets received',responseNumbers.format(received),'neutral']);
+  }else{
+    for(const [title,value] of [['Channel use',radio.channel_utilization],['Transmit airtime',system.tx_air_utilization]]){
+      if(Number.isFinite(value)&&value>=0&&value<=100)metrics.push([title,responseNumbers.format(value)+'%','neutral']);
+    }
+  }
+  const uptime=system.uptime_secs;
+  if(Number.isFinite(uptime)&&uptime>=0)metrics.push(['Uptime',overviewUptime(uptime),'neutral']);
+  return metrics;
+}
+function overviewPanel(){
+  const details=$('overviewRadioTemplate').content.firstElementChild.cloneNode(true);
+  const panel={details,name:details.querySelector('strong'),protocol:details.querySelector('small'),
+    status:details.querySelector('.status'),metrics:details.querySelector('.fleet-metrics'),
+    time:details.querySelector('.fleet-time'),empty:details.querySelector('.fleet-empty'),
+    telemetry:details.querySelector('.telemetry-grid'),readings:details.querySelector('.readings-grid')};
+  details.ontoggle=()=>{if(details.open)updateOverviewPanel(panel);};
+  return panel;
+}
+function updateOverviewPanel(panel){
+  const {id}=panel,snapshot=overviewByRadio.get(id)??null,meshcore=id.startsWith('meshcore:');
+  const {label,tone}=connectionState(id);
+  const name=radioName(id),device=snapshot?.data.send_device_query?.data;
+  const firmware=device?.ver??device?.firmware_version;
+  const protocol=[meshcore?'MeshCore':'Meshtastic',id.includes(':usb:')?'USB serial':'Bluetooth',
+    typeof firmware==='string'&&firmware.trim()].filter(Boolean).join(' · ');
+  if(panel.name.textContent!==name)panel.name.textContent=name;
+  if(panel.protocol.textContent!==protocol)panel.protocol.textContent=protocol;
+  setIndicator(panel.status,label,tone);
+  const time=snapshot?'Last read '+snapshot.checkedAt.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}):'No readings yet';
+  if(panel.time.textContent!==time)panel.time.textContent=time;
+  if(panel.metricsSnapshot!==snapshot){
+    panel.metricsSnapshot=snapshot;
+    const metrics=overviewMetrics(snapshot,meshcore);
+    panel.metrics.replaceChildren(...metrics.map(([title,value,health])=>{
+      const metric=document.createElement('span'),label=document.createElement('span'),number=document.createElement('strong');
+      metric.className='fleet-metric';
+      label.textContent=title;
+      number.dataset.tone=health;
+      number.textContent=value;
+      if(health!=='neutral')number.title=readingHealth[health];
+      metric.append(label,number);
+      return metric;
+    }));
+    panel.metrics.hidden=!metrics.length;
+  }
+  if(!panel.details.open||panel.readingsSnapshot===snapshot)return;
+  panel.readingsSnapshot=snapshot;
+  panel.empty.hidden=Boolean(snapshot);
+  if(snapshot)renderRadioReadings(panel.telemetry,panel.readings,snapshot.data,snapshot.battery,meshcore);
+  else{
+    panel.telemetry.replaceChildren();
+    panel.readings.replaceChildren();
+  }
+}
+function renderAllRadiosOverview(){
+  const list=$('allRadiosOverview'),endpoints=overviewProfiles();
+  for(const [endpoint,panel] of overviewPanels){
+    if(endpoints.has(endpoint))continue;
+    panel.details.remove();
+    overviewPanels.delete(endpoint);
+  }
+  let index=0;
+  for(const [endpoint,{id}] of endpoints){
+    if(!overviewPanels.has(endpoint))overviewPanels.set(endpoint,overviewPanel());
+    const panel=overviewPanels.get(endpoint);
+    panel.id=id;
+    updateOverviewPanel(panel);
+    if(list.children[index]!==panel.details)list.insertBefore(panel.details,list.children[index]??null);
+    index++;
+  }
+}
 function updateRadioTools(){
   const title=$('node'),activeName=activeRadio?radioName():'Select a radio';
   const state=connectionState(activeRadio);
@@ -1202,6 +1545,9 @@ function updateRadioTools(){
   $('consoleHead').dataset.tone=state.tone;
   updateDisconnectButton();
   updateOverviewStatus();
+  renderInboxPollNotice();
+  renderFleetSettings();
+  if(selected==='Overview'&&overviewAll)renderAllRadiosOverview();
   for(const option of $('radioPicker').options){
     if(!profiles.some(profile=>profile.id===option.value))continue;
     const name=radioOptionText(option.value);
@@ -1234,6 +1580,9 @@ function applyRadioStatus(id,{connected,reconnecting=false,manual_disconnect=fal
   else manuallyDisconnectedRadios.delete(id);
   if(connected&&wasConnected===false&&id===activeRadio&&selected==='Settings'&&!$('loraSettings').hidden&&!loraBaseline){
     showLoRaSettings();
+  }
+  if(connected&&!wasConnected&&selected==='Settings'&&overviewProfiles().get(radioEndpoint(id))?.id===id){
+    readFleetSettings(id);
   }
   return true;
 }
@@ -1362,10 +1711,12 @@ async function perform(action,args={},confirm=false,quiet=false){
   updateChannelActionButtons();
   if(!quiet){$('notice').className='muted';$('notice').textContent='Waiting for the radio…';}
   const response=action==='overview'?null:openRadioResponse(radio,action);
+  let settingsChanged=false;
   try{
     const snapshot=action==='overview'?await readOverview(radio,{background:quiet,resume:!quiet}):null;
     if(action==='overview'&&!snapshot)return;
     const data=snapshot?snapshot.data:await api('/api/action',{action,args,confirm},radio);
+    settingsChanged=data?.event==='command_ok'&&commands.some(command=>command.id===action&&command.group==='Settings');
     if(snapshot)showCards(data,snapshot.battery);
     else{
       let profile=action==='send_appstart'?data:null;
@@ -1405,6 +1756,8 @@ async function perform(action,args={},confirm=false,quiet=false){
     updateChannelActionButtons();
     startQueuedChannelChange();
     status().catch(()=>{});
+    if(settingsChanged)readFleetSettings(radio,{afterPending:true});
+    else if(!fleetSettingsCache.has(radioEndpoint(radio)))readFleetSettings(radio);
   }
 }
 $('command').onchange=form;
@@ -1414,14 +1767,32 @@ $('refresh').onclick=()=>{
   perform('overview');
 };
 $('disconnect').onclick=()=>disconnectRadio(activeRadio);
+$('viewAllRadios').onclick=()=>{
+  overviewAll=!overviewAll;
+  saveSharedPreference(overviewAllPreference,String(overviewAll));
+  updateOverviewMode();
+  if(overviewAll)refreshAllOverview();
+};
+$('refreshAllOverview').onclick=refreshAllOverview;
+function refreshAllOverview(){
+  if(pauseBackgroundRadioReads())return;
+  for(const {id} of overviewProfiles().values()){
+    if(radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id)||(id===activeRadio&&(busy||chatBusy)))continue;
+    readOverview(id,{background:true}).catch(()=>{});
+  }
+}
 function refreshOverview(){
   if(!activeRadio||pauseBackgroundRadioReads())return;
+  if(selected==='Overview'&&overviewAll){
+    refreshAllOverview();
+    return;
+  }
   if(!radioPaused(activeRadio)&&!reconnectingRadios.has(activeRadio)&&!operatorIsWorking(activeRadio))perform('overview',{},false,true);
   if(!$('keepRadiosRefreshed').checked)return;
   // Different firmware profiles can point at the same physical endpoint.
-  const endpoints=new Set([activeRadio.substring(activeRadio.indexOf(':')+1)]);
+  const endpoints=new Set([radioEndpoint(activeRadio)]);
   for(const {id} of profiles){
-    const endpoint=id.substring(id.indexOf(':')+1);
+    const endpoint=radioEndpoint(id);
     if(endpoints.has(endpoint)||radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id))continue;
     endpoints.add(endpoint);
     readOverview(id,{background:true}).catch(()=>{});
@@ -1799,6 +2170,7 @@ async function runLoRaSettings(action,args={},background=false){
   if(loraWorking||!id.startsWith('meshtastic:')||(background&&radioPaused(id)))return;
   const writing=action==='set_lora_settings';
   loraWorking=true;
+  let readSucceeded=false;
   loraNotice(writing?'Saving and verifying radio settings…':'Reading radio settings…');
   updateLoRaEditor();
   try{
@@ -1814,6 +2186,7 @@ async function runLoRaSettings(action,args={},background=false){
     pausedRadios.delete(id);
     manuallyDisconnectedRadios.delete(id);
     radioConnections.set(id,true);
+    readSucceeded=true;
   }catch(error){
     if(id===activeRadio&&id===loraEditorRadio){
       loraBaseline=null;
@@ -1822,6 +2195,9 @@ async function runLoRaSettings(action,args={},background=false){
   }finally{
     loraWorking=false;
     updateLoRaEditor();
+    const cached=fleetSettingsCache.get(radioEndpoint(id));
+    if(readSucceeded&&writing)readFleetSettings(id,{afterPending:true});
+    else if(cached?.id!==id||!cached.sections)readFleetSettings(id);
     if(id===activeRadio){
       status().catch(()=>{});
       if(writing&&loraBaseline)readOverview(id,{background:true}).then(snapshot=>{
@@ -2435,12 +2811,30 @@ async function catalogImport(id=activeRadio){
   saveInbox(id,history);
   return 'Imported '+Object.keys(history.channels).length+' channels and '+Object.keys(history.contacts).length+' contacts.'+(skipped.length?' Unread slots: '+skipped.join(', ')+'.':'');
 }
+function automaticInboxEnabled(id){
+  return id===activeRadio?$('listen').checked:receiveFromAll();
+}
 function canReceiveAutomatically(id){
   if(radioPaused(id)||reconnectingRadios.has(id)||operatorIsWorking(id))return false;
-  if(id===activeRadio){
-    return $('listen').checked&&!pauseBackgroundRadioReads();
+  return automaticInboxEnabled(id)&&(id!==activeRadio||!pauseBackgroundRadioReads());
+}
+function renderInboxPollNotice(){
+  const notice=$('inboxPollNotice');
+  const messages=profiles.flatMap(({id})=>{
+    const error=inboxPollErrors.get(id);
+    if(!error||!automaticInboxEnabled(id)||radioPaused(id)||reconnectingRadios.has(id))return [];
+    return [radioName(id)+' inbox: '+error+' Will retry automatically.'];
+  });
+  const text=messages.join('\n');
+  if(notice.textContent!==text)notice.textContent=text;
+}
+async function pollInbox(id){
+  try{
+    await receiveInbox(true,id);
+  }catch(error){
+    inboxPollErrors.set(id,error.message);
+    renderInboxPollNotice();
   }
-  return receiveFromAll();
 }
 async function receiveInbox(quiet=false,id=activeRadio){
   if(receivingRadios.has(id))return '';
@@ -2454,13 +2848,18 @@ async function receiveInbox(quiet=false,id=activeRadio){
       if(quiet&&!canReceiveAutomatically(id))return count?'Imported '+count+' messages.':'';
       const result=await api('/api/action',{action:'get_msg',args:{},confirm:true,background:quiet},id);
       if(result.skipped)return count?'Imported '+count+' messages.':'';
+      if(!['no_more_messages','contact_message','channel_message'].includes(result.event)){
+        const reason=result.event==='command_error'?radioCommandError(result.data):'The radio sent an unexpected inbox response.';
+        const summary=count?'Saved '+count+' messages before the inbox read stopped.':'Could not read the inbox.';
+        throw Error(summary+' '+reason);
+      }
+      if(inboxPollErrors.delete(id))renderInboxPollNotice();
       if(result.event==='no_more_messages'){
         radioConnections.set(id,true);
         inboxChecks.set(id,new Date());
         return count||!quiet?'Imported '+count+' messages. Inbox is clear.':'';
       }
       const p=result.data||{};
-      if(!['contact_message','channel_message'].includes(result.event))throw Error('Inbox read stopped after '+count+' messages ('+result.event+').');
       const destination=inboxFor(id);
       const message=result.saved_message??{
         channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',
@@ -2735,9 +3134,10 @@ function updateListenSetting(){
 updateListenSetting();
 function checkInbox(){
   if(!activeRadio)return;
+  renderInboxPollNotice();
   if(canReceiveAutomatically(activeRadio)&&!receivingRadios.has(activeRadio)){
     const id=activeRadio;
-    chatTask(()=>receiveInbox(true,id),true);
+    chatTask(()=>pollInbox(id),true);
   }
   if(!receiveFromAll())return;
   const endpoints=new Set([activeRadio.substring(activeRadio.indexOf(':')+1)]);
@@ -2745,7 +3145,7 @@ function checkInbox(){
     const endpoint=id.substring(id.indexOf(':')+1);
     if(endpoints.has(endpoint)||!canReceiveAutomatically(id)||receivingRadios.has(id))continue;
     endpoints.add(endpoint);
-    receiveInbox(true,id).then(()=>{
+    pollInbox(id).then(()=>{
       if(id===activeRadio&&selected==='Messages'&&!busy&&!chatBusy)renderChat();
     }).catch(()=>{});
   }
@@ -3167,6 +3567,7 @@ async function selectRadio(id){
     updateChannelActionButtons();
   }
   refreshOverview();
+  refreshFleetSettings();
 }
 $('radioPicker').onchange=()=>selectRadio($('radioPicker').value);
 $('switchRadio').onclick=()=>{
@@ -3218,7 +3619,7 @@ $('radioForm').onsubmit=async e=>{
 };
 function legacyDashboardState(client){
   const preferences={};
-  const keys=[operatorModePreference,'radio.dashboard.selected',keepRadiosPreference,receiveBothPreference];
+  const keys=[operatorModePreference,overviewAllPreference,'radio.dashboard.selected',keepRadiosPreference,receiveBothPreference];
   for(const {id} of profiles){
     keys.push(operatorSelectionKey(id),'radio.dashboard.listen.'+id);
   }
@@ -3253,6 +3654,7 @@ function applyDashboardState(state,initial=false){
   if(initial){
     for(const [key,value] of Object.entries(state.preferences))localStorage.setItem(key,value);
     selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview';
+    overviewAll=localStorage.getItem(overviewAllPreference)==='true';
     $('keepRadiosRefreshed').checked=localStorage.getItem(keepRadiosPreference)==='true';
     $('receiveFromBoth').checked=localStorage.getItem(receiveBothPreference)==='true';
     const last=localStorage.getItem('radio.dashboard.selected');

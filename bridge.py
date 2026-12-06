@@ -39,7 +39,7 @@ READ = set(GROUPS["Readings"].split()) | {"get_contacts", "get_advert_path", "ge
 LABELS = dict(send_appstart="Node profile", send_device_query="Firmware and hardware", get_bat="Battery and storage", get_time="Radio clock", get_msg="Read next inbox message", send_msg="Send direct message", send_chan_msg="Send channel message", send_advert="Broadcast node announcement")
 ACTIONS = {name: group for group, names in GROUPS.items() for name in names.split()}
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
-BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings"}
+BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings", "get_radio_settings"}
 BLUETOOTH_CHECK_INTERVAL = 2
 BLUETOOTH_PAUSED = "This radio was disconnected. Choose Connect to resume."
 loop = asyncio.new_event_loop()
@@ -415,6 +415,8 @@ async def execute(key, action, args, *, background=False, resume=False):
             return {"skipped": True}
         if action == "overview" and resume and not background:
             paused_bluetooth.discard(endpoint)
+        if action == "get_radio_settings":
+            return await read_radio_settings(key)
         if action in {"get_lora_settings", "set_lora_settings"}:
             return await meshtastic_lora_settings(key, action, args)
         if action in CHANNEL_LIBRARY_ACTIONS:
@@ -481,6 +483,93 @@ async def meshtastic_lora_settings(key, action, args):
     if verified is not None:
         raise RuntimeError("The radio reported different LoRa settings after saving. Read its current settings before retrying.")
     raise RuntimeError("The settings were sent, but the radio did not confirm them. Read the settings again before retrying.")
+
+
+def settings_section(name, *entries):
+    fields = []
+    for label, value, *units in entries:
+        if not isinstance(value, (str, bool, int, float)) or (isinstance(value, str) and not value.strip()):
+            continue
+        if isinstance(value, float) and not isfinite(value):
+            continue
+        if units:
+            value = f"{value} {units[0]}"
+        fields.append({"label": label, "value": value})
+    return {"name": name, "fields": fields}
+
+
+def config_enum(config, field):
+    enum = config.DESCRIPTOR.fields_by_name[field].enum_type
+    number = getattr(config, field)
+    value = enum.values_by_number.get(number)
+    return value.name if value else str(number)
+
+
+async def read_radio_settings(key):
+    device = radios.get(key)
+    if device is None or not device.is_connected:
+        return {"skipped": True}
+    if isinstance(device, MeshtasticRadio):
+        sections = await asyncio.to_thread(meshtastic_settings_sections, device)
+    else:
+        sections = await meshcore_settings_sections(device.commands)
+    return {"event": "radio_settings", "data": {"sections": [section for section in sections if section["fields"]]}}
+
+
+def meshtastic_settings_sections(device):
+    lora = device.read_lora_settings()
+    profile = device.run("send_appstart")["data"]
+    hardware = device.run("send_device_query")["data"]
+    local = device.interface.localNode.localConfig
+    role = config_enum(local.device, "role").replace("_", " ").title() if local.HasField("device") else None
+    region = config_enum(lora, "region")
+    preset = config_enum(lora, "modem_preset").replace("_", " ").title() if lora.use_preset else "Custom"
+    return [
+        settings_section("Device", ("Node name", profile.get("name")), ("Short name", profile.get("short_name")),
+                         ("Model", hardware.get("model")), ("Firmware", hardware.get("ver")),
+                         ("Role", role), ("Channel slots", hardware.get("max_channels"))),
+        settings_section("LoRa", ("Region", "Not set" if region == "UNSET" else region.replace("_", " ")),
+                         ("Modem preset", preset), ("Frequency slot", lora.channel_num or "Automatic"),
+                         ("Fixed frequency", lora.override_frequency or None, "MHz"),
+                         ("Bandwidth", lora.bandwidth if not lora.use_preset else None, "kHz"),
+                         ("Spreading factor", lora.spread_factor if not lora.use_preset else None),
+                         ("Coding rate", lora.coding_rate if not lora.use_preset else None),
+                         ("Hop limit", lora.hop_limit), ("Transmit enabled", lora.tx_enabled),
+                         ("Transmit power", f"{lora.tx_power} dBm" if lora.tx_power else "Automatic")),
+    ]
+
+
+async def meshcore_settings_sections(commands):
+    profile = await commands.send_appstart()
+    if profile is None or profile.type != EventType.SELF_INFO:
+        raise RuntimeError("The radio did not return its current settings. Try refreshing settings again.")
+    current = profile.payload or {}
+    device = await commands.send_device_query()
+    hardware = (device.payload or {}) if device is not None and device.type == EventType.DEVICE_INFO else {}
+    autoadd_result = await commands.get_autoadd_config()
+    autoadd = (autoadd_result.payload or {}) if autoadd_result is not None and autoadd_result.type == EventType.AUTOADD_CONFIG else {}
+    tuning_result = await commands.get_tuning()
+    tuning = (tuning_result.payload or {}) if tuning_result is not None and tuning_result.type == EventType.TUNING_PARAMS else {}
+    return [
+        settings_section("Device", ("Node name", current.get("name")), ("Model", hardware.get("model")),
+                         ("Firmware", hardware.get("ver")), ("Channel slots", hardware.get("max_channels")),
+                         ("Contact limit", hardware.get("max_contacts"))),
+        settings_section("LoRa", ("Frequency", current.get("radio_freq"), "MHz"),
+                         ("Bandwidth", current.get("radio_bw"), "kHz"),
+                         ("Spreading factor", current.get("radio_sf")), ("Coding rate", current.get("radio_cr")),
+                         ("Transmit power", current.get("tx_power"), "dBm"),
+                         ("Maximum transmit power", current.get("max_tx_power"), "dBm")),
+        settings_section("Contacts and routing", ("Add contacts manually", current.get("manual_add_contacts")),
+                         ("Auto-add flags", autoadd.get("config")), ("Auto-add hop limit", autoadd.get("max_hops")),
+                         ("Path hash mode", hardware.get("path_hash_mode")),
+                         ("Multiple acknowledgements", current.get("multi_acks"))),
+        settings_section("Announcement and telemetry", ("Advertisement location policy", current.get("adv_loc_policy")),
+                         ("Basic telemetry mode", current.get("telemetry_mode_base")),
+                         ("Location telemetry mode", current.get("telemetry_mode_loc")),
+                         ("Environment telemetry mode", current.get("telemetry_mode_env"))),
+        settings_section("Tuning", ("Receive delay", tuning.get("rx_delay")),
+                         ("Airtime factor", tuning.get("airtime_factor"))),
+    ]
 
 
 async def execute_command(key, action, args):
@@ -565,7 +654,7 @@ def catalog(protocol="meshcore"):
 
 BOOLEAN_PREFERENCES = {
     "radio.dashboard.operatorMode", "radio.dashboard.keepOthersRefreshed",
-    "radio.dashboard.receiveFromBoth"
+    "radio.dashboard.receiveFromBoth", "radio.dashboard.overviewAll",
 }
 
 
@@ -772,7 +861,7 @@ class Handler(BaseHTTPRequestHandler):
             background = request.get("background") is True
             resume = request.get("resume") is True
             if background and action not in BACKGROUND_ACTIONS:
-                raise ValueError("Only automatic overview, inbox, and LoRa settings reads can run in the background.")
+                raise ValueError("Only overview, inbox, and settings reads can run in the background.")
             key = profile(active_profile(request.get("radio")))
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
             changes_radio = action in {"load_library_channel", "unload_library_channel", "set_lora_settings"}

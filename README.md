@@ -85,6 +85,12 @@ key are saved once per radio. The primary slot stays protected.
 Each radio has its own library. The dashboard database and its local
 backups contain the saved channel keys. Keep those files private.
 
+## Radio settings
+
+Open **Settings** to see current settings for each connected radio. The
+dashboard shows the settings each firmware reports and labels unavailable
+or older readings. Select a radio in the picker to edit its settings.
+
 ### Set the Meshtastic modem preset
 
 Select a Meshtastic radio and open **Settings**. The **Meshtastic LoRa
@@ -99,7 +105,9 @@ verified. The same settings apply across that radio's messaging channels.
 
 ## Several radios
 
-Use **Add radio** for each device. **Operator Mode** gives each radio its own
+Use **Add radio** for each device. On **Overview**, choose **View all radios**
+to see connection, firmware, power, and radio activity summaries together.
+Expand a radio to see its full readings. **Operator Mode** gives each radio its own
 conversation selector, message history, and composer. Turn on **Receive from
 both radios** (or **Receive from all saved radios**) to monitor them together.
 The radio picker changes the active controls while each radio can stay
