@@ -46,6 +46,13 @@ and **Import inbox** to bring in messages queued by the radio. Turn on
 to look up community listings by name or place. Local radio coverage and
 settings determine whether you'll receive traffic.
 
+To start a MeshCore direct message, click **Add contact** in **Messages** or
+in that radio’s **Operator Mode** pane. Paste a MeshCore contact link or the
+full 64-digit hexadecimal public key. You can name a contact added by key.
+The dashboard saves the contact on the selected radio and makes it available
+in Direct messages. The other person also needs your MeshCore contact to
+receive your direct messages.
+
 Incoming messages show the number of relays in **Messages** and **Operator
 Mode** when the radio supplies a count. Zero hops means no repeater relayed
 the packet. MeshCore can report a direct route without giving its hop count.
@@ -103,6 +110,14 @@ Click **Save LoRa settings** and confirm the change. The dashboard reads
 the settings back from the radio and reports whether the change was
 verified. The same settings apply across that radio's messaging channels.
 
+### Change the Meshtastic device role and rebroadcast mode
+
+Select a Meshtastic radio and open **Settings → Meshtastic device settings**.
+The panel shows the role and rebroadcast mode read from the selected radio.
+Choose the new values, save, and confirm. The dashboard reads the settings
+back from the radio. Meshtastic may restart and apply firmware defaults when
+changing roles. Use USB to reconnect if the new role limits Bluetooth.
+
 ## Several radios
 
 Use **Add radio** for each device. On **Overview**, choose **View all radios**
@@ -110,6 +125,9 @@ to see connection, firmware, power, and radio activity summaries together.
 Expand a radio to see its full readings. **Operator Mode** gives each radio its own
 conversation selector, message history, and composer. Turn on **Receive from
 both radios** (or **Receive from all saved radios**) to monitor them together.
+The controls below each composer let you read the inbox or import channels
+and contacts. On MeshCore, **Send advert** announces that radio to nearby
+nodes or through repeaters, depending on the range you choose.
 The radio picker changes the active controls while each radio can stay
 connected. The dashboard service retries Bluetooth connections that drop
 regardless of which tab or radio you are viewing. A radio shows
@@ -162,12 +180,13 @@ $env:MESH_DASHBOARD_PORT = '8875'
 ```
 
 Open [the development dashboard](http://127.0.0.1:8875/). You can set up
-test radios in this instance. Stop the bridge with Ctrl+C and close the dedicated PowerShell window when done.
+test radios in this instance. Stop the bridge with Ctrl+C and close the
+dedicated PowerShell window when done.
 
 For a dependency-free Python syntax check in either environment, run:
 
 ```text
-python -m compileall -q bridge.py build_windows_zip.py channel_library.py dashboard_launcher.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshtastic_radio.py
+python -m compileall -q bridge.py build_windows_zip.py channel_library.py dashboard_launcher.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshcore_contacts.py meshtastic_radio.py
 ```
 
 ## License

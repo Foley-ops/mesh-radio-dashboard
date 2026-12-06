@@ -68,6 +68,12 @@ def channel_network_key(settings):
 LORA_FIELDS = config_pb2.Config.LoRaConfig.DESCRIPTOR.fields_by_name
 LORA_REGIONS = LORA_FIELDS["region"].enum_type
 LORA_PRESETS = LORA_FIELDS["modem_preset"].enum_type
+DEVICE_FIELDS = config_pb2.Config.DeviceConfig.DESCRIPTOR.fields_by_name
+DEVICE_ROLES = DEVICE_FIELDS["role"].enum_type
+REBROADCAST_MODES = DEVICE_FIELDS["rebroadcast_mode"].enum_type
+LEGACY_ROLES = {"ROUTER_CLIENT": (2, 3, 15), "REPEATER": (2, 7, 11)}
+NEWER_ROLES = {"ROUTER_LATE": (2, 5, 18), "CLIENT_BASE": (2, 7, 9)}
+REBROADCAST_ROLES = {"ALL_SKIP_DECODING": ("REPEATER",), "NONE": ("SENSOR", "TRACKER", "TAK_TRACKER")}
 
 
 def lora_config_view(config):
@@ -374,20 +380,27 @@ class MeshtasticRadio:
             raise RuntimeError(f"The radio did not return a fresh reading for channel slot {index}.")
         return response
 
-    def read_lora_settings(self):
-        request = admin_pb2.AdminMessage(get_config_request=admin_pb2.AdminMessage.LORA_CONFIG)
+    def read_config(self, config_type, field, title):
+        request = admin_pb2.AdminMessage(get_config_request=config_type)
         response = self.read_admin(request, "get_config_response")
-        if response is None or not response.HasField("lora"):
-            raise RuntimeError("The radio did not return its LoRa settings. Check the connection and try again.")
-        self.interface.localNode.localConfig.lora.CopyFrom(response.lora)
-        return response.lora
+        if response is None or not response.HasField(field):
+            raise RuntimeError(f"The radio did not return its {title} settings. Check the connection and try again.")
+        config = getattr(response, field)
+        getattr(self.interface.localNode.localConfig, field).CopyFrom(config)
+        return config
 
-    def just_connected_lora_settings(self):
+    def just_connected_config(self, field, title):
         """Read the config delivered during a newly completed connection handshake."""
         config = self.interface.localNode.localConfig
-        if not self.is_connected or not config.HasField("lora"):
-            raise RuntimeError("The radio did not include LoRa settings when it connected.")
-        return config.lora
+        if not self.is_connected or not config.HasField(field):
+            raise RuntimeError(f"The radio did not include {title} settings when it connected.")
+        return getattr(config, field)
+
+    def read_lora_settings(self):
+        return self.read_config(admin_pb2.AdminMessage.LORA_CONFIG, "lora", "LoRa")
+
+    def just_connected_lora_settings(self):
+        return self.just_connected_config("lora", "LoRa")
 
     def write_lora_settings(self, region, preset, frequency_slot, clear_frequency_override, revision):
         current = self.read_lora_settings()
@@ -426,6 +439,67 @@ class MeshtasticRadio:
         request.set_config.lora.CopyFrom(updated)
         self.interface.localNode._sendAdmin(request, wantResponse=False)
         return lora_config_view(updated), True
+
+    def read_device_settings(self):
+        return self.read_config(admin_pb2.AdminMessage.DEVICE_CONFIG, "device", "device")
+
+    def just_connected_device_settings(self):
+        return self.just_connected_config("device", "device")
+
+    def device_config_view(self, config):
+        firmware = getattr(self.interface.metadata, "firmware_version", "") or ""
+        match = re.match(r"(\d+)\.(\d+)\.(\d+)", firmware)
+        version = tuple(map(int, match.groups())) if match else None
+        roles = [name for name in DEVICE_ROLES.values_by_name
+                 if (not version or name not in NEWER_ROLES or version >= NEWER_ROLES[name])
+                 and (name not in LEGACY_ROLES or (version and version < LEGACY_ROLES[name]))]
+        modes = list(REBROADCAST_MODES.values_by_name)
+        if version and version < (2, 5, 8):
+            modes.remove("CORE_PORTNUMS_ONLY")
+        role_defaults = {}
+        if version and version >= (2, 2, 24):
+            role_defaults["CLIENT_HIDDEN"] = "LOCAL_ONLY"
+        if version and version >= (2, 5, 9):
+            role_defaults["ROUTER"] = "CORE_PORTNUMS_ONLY"
+        if version and (2, 5, 18) <= version < (2, 7, 11):
+            role_defaults["ROUTER_LATE"] = "CORE_PORTNUMS_ONLY"
+        role = DEVICE_ROLES.values_by_number.get(config.role)
+        mode = REBROADCAST_MODES.values_by_number.get(config.rebroadcast_mode)
+        return {
+            "revision": sha256(config.SerializeToString(deterministic=True)).hexdigest(),
+            "settings": {"role": role.name if role else str(config.role),
+                         "rebroadcast_mode": mode.name if mode else str(config.rebroadcast_mode)},
+            "options": {"roles": roles, "rebroadcast_modes": modes,
+                        "rebroadcast_roles": REBROADCAST_ROLES, "role_defaults": role_defaults},
+        }
+
+    def write_device_settings(self, current, role, rebroadcast_mode, revision):
+        before = self.device_config_view(current)
+        if revision != before["revision"]:
+            raise ValueError("Meshtastic device settings changed. Read them again before saving.")
+        requested = {"role": role, "rebroadcast_mode": rebroadcast_mode}
+        if requested == before["settings"]:
+            return False
+        if role not in before["options"]["roles"]:
+            raise ValueError("Choose a Meshtastic role available on this firmware.")
+        if rebroadcast_mode not in before["options"]["rebroadcast_modes"]:
+            raise ValueError("Choose a Meshtastic rebroadcast mode.")
+        required_roles = REBROADCAST_ROLES.get(rebroadcast_mode)
+        if required_roles and role not in required_roles:
+            raise ValueError("That rebroadcast mode requires a different Meshtastic role.")
+        default = before["options"]["role_defaults"].get(role)
+        if role != before["settings"]["role"] and default and default != rebroadcast_mode:
+            raise ValueError(f"Changing to {role} applies {default}. Save the role before choosing another mode.")
+
+        request = admin_pb2.AdminMessage()
+        request.set_config.device.CopyFrom(current)
+        request.set_config.device.role = DEVICE_ROLES.values_by_name[role].number
+        request.set_config.device.rebroadcast_mode = REBROADCAST_MODES.values_by_name[rebroadcast_mode].number
+        try:
+            self.interface.localNode._sendAdmin(request, wantResponse=False)
+        except Exception as exc:
+            raise RuntimeError("The connection was interrupted while saving Meshtastic device settings.") from exc
+        return True
 
     @staticmethod
     def channel_name(channel):
