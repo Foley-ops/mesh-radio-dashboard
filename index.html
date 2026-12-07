@@ -4,7 +4,7 @@
 <title>Mesh Radio Tool v@@APP_VERSION@@</title>
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <style>
-:root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px var(--font)}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}.radio-name{font-size:clamp(2.2rem,6vw,4rem);font-weight:700;letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.125rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover:not(:disabled),button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5}.tabs{margin:24px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:19px;background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:var(--bad,#ffaca7)}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}
+:root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px var(--font)}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}.radio-name{font-size:clamp(2.2rem,6vw,4rem);font-weight:700;letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.125rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover:not(:disabled),button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5}.tabs{margin:24px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:clamp(16px,2vw,20px);background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:var(--bad,#ffaca7)}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}
 #messenger{display:none;grid-template-columns:minmax(190px,280px) minmax(0,1fr);gap:14px}.threads{display:grid;align-content:start;gap:8px;max-height:520px;overflow:auto}.threads button{text-align:left;overflow-wrap:anywhere}.threads button[aria-pressed=true]{border-color:var(--selected-line);background:var(--selected-bg);color:var(--selected-text)}.thread-group{color:var(--muted);margin:.6rem 0 0}.chat{min-width:0;display:grid;grid-template-rows:auto minmax(210px,1fr) auto;min-height:420px}.bubbles{display:flex;flex-direction:column;align-items:flex-start;gap:12px;overflow:auto;max-height:55vh;padding:8px 2px 16px}.bubble{background:#243543;padding:10px 13px;border-radius:12px 12px 12px 3px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.out{align-self:flex-end;background:#244638;border-radius:12px 12px 3px 12px}.bubble small{display:block;margin-top:5px}.compose{display:flex;gap:8px;align-items:end}.compose label{flex:1;margin:0}.compose textarea{font:inherit;color:inherit;background:#101b24;border:1px solid var(--line);border-radius:8px;padding:9px;resize:vertical;min-width:0}.chat-tools{margin-bottom:12px}.chat-tools label{display:flex;align-items:center;gap:4px}@media(max-width:650px){#messenger{grid-template-columns:1fr}.threads{max-height:190px}}
 dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#263744;color:#edf6fc;font-variant-numeric:tabular-nums}dd .good{background:#20563e;color:#e0fff0}dd .warning{background:#624a12;color:#fff0b8}dd .bad{background:#682b2a;color:#ffe0da}.snapshot{grid-column:1/-1;color:var(--muted);margin:0}
 .channel-thread{display:grid;gap:4px;min-width:0}
@@ -29,6 +29,12 @@ main.operator-active{max-width:1440px}.operator-panel{display:grid;grid-template
 .radio-toolbar .radio-tools label{margin:0}
 .radio-form-panel{margin-top:12px}.radio-form-panel[hidden]{display:none}
 .radio-form-panel .row{align-items:flex-end}.radio-form-panel label{margin:0}
+.radio-form-panel .row>label{flex:1 1 8rem;min-width:0}
+.radio-form-panel .row>label:has(#radioLabel){flex-basis:10rem}
+.radio-form-panel .row>label:has(#radioAddress){flex:2 1 15rem}
+.radio-form-panel .row>label:has(#foundRadios){flex-basis:11rem}
+.radio-form-panel :is(input,select){width:100%;min-width:0}
+.radio-form-panel :is(input,select,button){min-height:41px}
 #updateDialog,#helpDialog,#meshCoreContactDialog,#operatorAdvertDialog{box-sizing:border-box;color:var(--text,#edf6fc);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 50px #000a}
 #updateDialog,#meshCoreContactDialog,#operatorAdvertDialog{width:min(480px,calc(100% - 32px));padding:22px}
 #updateDialog::backdrop,#helpDialog::backdrop,#meshCoreContactDialog::backdrop,#operatorAdvertDialog::backdrop{background:#03070cc4}
@@ -51,6 +57,7 @@ main.operator-active{max-width:1440px}.operator-panel{display:grid;grid-template
 .help-content button{margin-top:12px}
 html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=macos]) [data-os=macos],html:not([data-platform=linux]) [data-os=linux]{display:none}
 #authPanel{margin-bottom:16px}
+#fields label:has(>input[type=checkbox]){display:flex;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:8px}
 .message-reply{display:block;margin-top:6px;padding:4px 8px;font-size:.8rem;line-height:1.25}
 .nearby-card h2{margin-bottom:8px}
 .nearby-card p{margin:8px 0 12px}
@@ -319,7 +326,8 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .channel-manager th{font-size:.78rem;color:var(--muted);font-weight:600}
 .channel-manager td{overflow-wrap:anywhere}
 #channelSlotRows td:first-child{white-space:nowrap}
-.channel-manager td:last-child{text-align:right}
+.channel-manager :is(th,td):last-child{text-align:right}
+.channel-manager td[colspan]{text-align:left;color:var(--muted)}
 .channel-manager :is(th,td) button{font-size:.82rem;padding:5px 8px;white-space:nowrap}
 .channel-slot-actions{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .channel-manager details{margin-top:13px}
@@ -361,8 +369,9 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .radio-settings-card .status{white-space:nowrap}
 .radio-settings-meta{margin:5px 0;color:var(--muted);font-size:.8rem}
 .radio-settings-meta:empty,.radio-settings-note:empty{display:none}
-.radio-settings-card>.radio-settings-actions{justify-content:flex-start;margin-top:8px}
+.radio-settings-card>.radio-settings-actions{justify-content:flex-start;gap:6px;margin-top:8px}
 .radio-settings-actions button{padding:5px 9px;font-size:.8rem}
+:is(.channel-thread>button.error,.slot-list button,.slot-list .reserved-slot,.public-channel-result button,.operator-actions button,.operator-older,.message-reply,.nearby-detail-toggle,.message-search-more,.operator-latest,.channel-manager :is(th,td) button,.radio-settings-actions button){padding:5px 10px;font-size:.8125rem;line-height:1.25}
 .radio-settings-note{margin:6px 0 0;font-size:.85rem}
 .radio-settings-fields section{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .radio-settings-fields h4{margin:0 0 7px;font-size:.85rem}
@@ -391,11 +400,20 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
   .workspace-nav .tabs{flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;padding:3px;scrollbar-width:thin}
   .workspace-nav .tabs button{flex:none}
   .radio-toolbar .radio-tools label{min-height:28px}
+  .radio-field{flex:1 1 100%}
+  .radio-picker-row{flex-wrap:wrap}
+  .radio-picker-row select{flex:1 1 100%;max-width:none}
+  .radio-picker-row button{flex:1 1 0}
+  .workspace-nav .tabs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
+  .workspace-nav .tabs::after{content:"";flex:0 0 24px}
+  .radio-form-panel .row>label:has(#radioLabel){flex-basis:100%}
 }
 @media(max-width:460px){
   .telemetry-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .telemetry-tile{padding:11px}
   .tabs button{padding-inline:8px}
+  .telemetry-tile header{flex-direction:column;align-items:flex-start;gap:2px}
+  .telemetry-tone{min-height:1.1em}
 }
 </style>
 <main>
