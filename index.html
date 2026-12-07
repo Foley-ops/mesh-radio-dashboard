@@ -431,7 +431,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     </section>
     <section>
       <h3>Monitor radios and find nodes</h3>
-      <p>Use <strong>Operator Mode</strong> to see conversations from multiple radios side by side. To discover nodes, select a radio, open <strong>Nearby nodes</strong>, and click <strong>Scan for nodes</strong>. Open <strong>Details</strong> for the information your radio has about a result. Choose <strong>Map</strong> to see the nodes your radio already knows on a map; it reads the radio’s saved list and sends nothing over the mesh.</p>
+      <p>Use <strong>Operator Mode</strong> to see conversations from multiple radios side by side. To discover nodes, select a radio, open <strong>Nearby nodes</strong>, and click <strong>Scan for nodes</strong>. On MeshCore, the scan sends a discovery request that nearby nodes answer, so the dashboard asks you first. On Meshtastic, it reads the radio’s node list. Open <strong>Details</strong> for the information your radio has about a result. Choose <strong>Map</strong> to see the nodes your radio already knows on a map; it reads the radio’s saved list and sends nothing over the mesh.</p>
       <p>To announce a MeshCore radio, click <strong>Send advert</strong> below its message box. Choose <strong>Nearby only</strong> or <strong>Via repeaters</strong>, then send.</p>
     </section>
     <section>
@@ -1463,7 +1463,7 @@ function renderNearbyNodes(){
   $('nearbyMapPanel').hidden=!mapView;
   if(mapView){showNodeMap();return;}
   $('nearbyHelp').textContent=core?
-    'Listen for direct LoRa replies for about 12 seconds, then load known contact information for the nodes that respond.':
+    'Send a discovery request, then listen for direct LoRa replies for about 12 seconds and load known contact information for the nodes that respond.':
     'Read the nodes your Meshtastic radio already knows. Open Details for position and telemetry when the radio has them.';
   $('scanNodes').disabled=!activeRadio||Boolean(scan?.running);
   $('scanNodes').textContent=scan?.running?'Scanning…':'Scan for nodes';
@@ -1528,6 +1528,7 @@ $('nearbyDirectOnly').onchange=renderNearbyNodes;
 $('scanNodes').onclick=async()=>{
   const id=activeRadio,core=meshcoreMode();
   if(!id||nearbyScans.get(id)?.running)return;
+  if(core&&!window.confirm('Scan for nodes from '+radioName(id)+'?\n\nThe radio sends a discovery request, and nodes in direct range reply.'))return;
   const scan={...nearbyScans.get(id),running:true,error:''};
   nearbyScans.set(id,scan);
   renderNearbyNodes();

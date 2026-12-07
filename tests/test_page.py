@@ -78,10 +78,63 @@ class NodeMapPageTest(unittest.TestCase):
     def test_the_map_reads_without_transmitting(self):
         call = page_code(r"api\('/api/action',\{action:'node_map'[^}]*\},id\)")
         self.assertEqual(call, "api('/api/action',{action:'node_map',background:true},id)")
-        # MeshCore's node scan broadcasts. Only the list's Scan for nodes button starts it, after confirming.
+        # MeshCore's node scan broadcasts. Only the list's Scan for nodes button starts it, after the user confirms.
         self.assertEqual(PAGE.count("'scan_nodes'"), 1)
-        self.assertIn("api('/api/action',{action:'scan_nodes',confirm:core},id)",
-                      page_code(r"(?ms)^\$\('scanNodes'\)\.onclick=async\(\)=>\{.*?^\};"))
+        handler = page_code(r"(?ms)^\$\('scanNodes'\)\.onclick=async\(\)=>\{.*?^\};")
+        self.assertIn("api('/api/action',{action:'scan_nodes',confirm:core},id)", handler)
+        # The question comes before any scan state, so Cancel changes nothing on screen.
+        ask = handler.find("if(core&&!window.confirm(")
+        self.assertNotEqual(ask, -1, "The MeshCore scan does not ask first")
+        self.assertLess(ask, handler.index("nearbyScans.set(id,scan);"))
+        # The list's help and the Help dialog say the MeshCore scan sends.
+        self.assertIn("'Send a discovery request", function("renderNearbyNodes"))
+        self.assertIn("On MeshCore, the scan sends a discovery request that nearby nodes answer", PAGE)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_a_meshcore_scan_asks_before_transmitting(self):
+        code = "\n".join([
+            """const elements={},log=[];
+            const $=id=>elements[id]??={hidden:true};
+            let activeRadio='',core=false,answer=false;
+            const selected='Nearby nodes',nearbyScans=new Map(),radioConnections=new Map();
+            const meshcoreMode=()=>core,radioName=(id=activeRadio)=>'Radio '+id;
+            const renderNearbyNodes=()=>log.push('render'),status=async()=>{};
+            const window={confirm:text=>{log.push(['confirm',text]);return answer;}};
+            const api=async(path,body,id)=>{
+              log.push(['api',path,body,id]);
+              return {event:'nearby_nodes',data:{nodes:[]}};
+            };""",
+            page_code(r"(?ms)^\$\('scanNodes'\)\.onclick=async\(\)=>\{.*?^\};"),
+            """(async()=>{
+              const results={};
+              const cases=[['cancelled',true,false],['accepted',true,true],['meshtastic',false,false]];
+              for(const [name,meshcore,ok] of cases){
+                log.length=0;activeRadio=name;core=meshcore;answer=ok;
+                await $('scanNodes').onclick();
+                const scan=nearbyScans.get(name);
+                results[name]={log:[...log],scan:scan?{...scan,scannedAt:scan.scannedAt instanceof Date}:null};
+              }
+              console.log(JSON.stringify(results));
+            })();""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        question = ("Scan for nodes from Radio {}?\n\n"
+                    "The radio sends a discovery request, and nodes in direct range reply.")
+        scan = {"action": "scan_nodes"}
+        self.assertEqual(json.loads(result.stdout), {
+            # Cancel sends nothing and sets no scan state.
+            "cancelled": {"log": [["confirm", question.format("cancelled")]], "scan": None},
+            "accepted": {
+                "log": [["confirm", question.format("accepted")], "render",
+                        ["api", "/api/action", {**scan, "confirm": True}, "accepted"], "render"],
+                "scan": {"running": False, "error": "", "nodes": [], "scannedAt": True},
+            },
+            # Meshtastic only reads the radio's node list, so it does not ask.
+            "meshtastic": {
+                "log": ["render", ["api", "/api/action", {**scan, "confirm": False}, "meshtastic"], "render"],
+                "scan": {"running": False, "error": "", "nodes": [], "scannedAt": True},
+            },
+        })
 
     def test_the_map_library_comes_from_the_dashboard(self):
         self.assertEqual(re.findall(r'<script src="([^"]*)"', PAGE), ["/vendor/leaflet/leaflet.js"])
