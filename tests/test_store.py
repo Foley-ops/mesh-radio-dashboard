@@ -81,6 +81,20 @@ class StoreTest(unittest.TestCase):
         self.store.record_radio_result(tastic, "get_msg", {}, empty)
         self.assertNotIn("waitingSince", self.store.record_radio_result(tastic, "get_msg", {}, message)["saved_message"])
 
+    def test_room_post_keeps_its_author(self):
+        # A room server post names its author by the first 4 bytes of their public key. The room stays the peer.
+        result = {"event": "contact_message",
+                  "data": {"pubkey_prefix": "112233445566", "txt_type": 2, "signature": "a1b2c3d4", "text": "hi",
+                           "sender_timestamp": 1700000000}}
+        saved = self.store.record_radio_result(RADIO, "get_msg", {}, result)["saved_message"]
+        self.assertEqual(saved["author"], "a1b2c3d4")
+        self.assertEqual(saved["peer"], "112233445566")
+        self.assertNotIn("txt_type", saved)
+        self.assertEqual(self.messages(), [saved])
+        plain = {"event": "contact_message",
+                 "data": {"pubkey_prefix": "112233445566", "txt_type": 0, "text": "hi", "sender_timestamp": 1700000000}}
+        self.assertNotIn("author", self.store.record_radio_result(RADIO, "get_msg", {}, plain)["saved_message"])
+
     def test_sent_channel_message_is_saved(self):
         response = self.store.record_radio_result(
             RADIO, "send_chan_msg", {"chan": 1, "msg": "hello"}, {"event": "command_ok", "data": {}})

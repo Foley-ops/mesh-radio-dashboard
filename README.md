@@ -181,6 +181,10 @@ server posts, because a room sends its saved posts when you log in. A sender
 clock that was never set, which MeshCore starts in 2024 or 2026, is caught only
 when the window has a start.
 
+Posts from a MeshCore room server show who wrote them, using your radio’s
+contacts. An author not in your contacts shows as the first 8 digits of
+their public key.
+
 Select an empty slot to add a channel. MeshCore supports hashtag channels
 and named channels with a shared hexadecimal key. For Meshtastic, use the
 channel's existing shared key or generate a key for a new channel and save

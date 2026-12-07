@@ -285,7 +285,9 @@ class DashboardStore:
                 # log in, so those can be older.
                 "waitingSince": self.inbox_empty_at.get(radio) if data.get("txt_type") != 2 else None,
                 # The sender's clock can be wrong. Keep when this dashboard read the message.
-                "receivedAt": now if radio.startswith("meshcore:") else None
+                "receivedAt": now if radio.startswith("meshcore:") else None,
+                # A room server post names its author by the first 4 bytes of their public key.
+                "author": data.get("signature") if data.get("txt_type") == 2 else None
             }
         elif (action == "send_msg" and event == "message_sent") or (action == "send_chan_msg" and event == "command_ok"):
             destination = args.get("dst")

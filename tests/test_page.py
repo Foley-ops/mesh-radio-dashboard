@@ -403,5 +403,53 @@ class MessageTimePageTest(unittest.TestCase):
             "neverSet": [1796515200000, 1796515200000], "window": [1, 2], "unknownStart": 1665440000000})
 
 
+class RoomPostAuthorPageTest(unittest.TestCase):
+    # A MeshCore room server post carries its author's 8-digit public key prefix in signature.
+    def test_browser_saved_posts_keep_their_author_as_text(self):
+        self.assertIn("author:p.txt_type===2?p.signature:undefined", function("receiveInbox"))
+        self.assertIn("meta.textContent=details.join(' · ');", function("messageBubble"))
+        self.assertNotRegex(function("authorFor"), r"innerHTML|insertAdjacentHTML|outerHTML")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_room_posts_show_who_wrote_them(self):
+        code = "\n".join([
+            function("contactFor"), function("groupFor"), function("titleFor"), function("authorFor"),
+            function("messageParts"), page_code(r"(?m)^const earliestRadioTime=.*$"), function("senderClockWrong"),
+            page_code(r"(?m)^const messageTime=.*$"),
+            page_code(r"(?m)^const foldMessageText=.*$"), function("mentionMatcher"), function("searchSavedMessages"),
+            """function radioName(id){return id;}
+            const room='112233445566'+'0'.repeat(52);
+            const history={channels:{0:'Public'},contacts:{
+              // Eve's key starts like the room's, so only the room's own posts can find the room by their author.
+              [room]:'Hilltop room',['11223344'+'9'.repeat(56)]:'Eve',['a1b2c3d4'+'1'.repeat(56)]:'Ann',
+              ['cafe0001'+'2'.repeat(56)]:'Cy',['cafe0001'+'3'.repeat(56)]:'Di'
+            },messages:[
+              {peer:'112233445566',author:'a1b2c3d4',text:'hello',time:1},
+              {peer:'112233445566',author:'ffeeddcc',text:'who',time:2},
+              {peer:'112233445566',author:'11223344',text:'from the server',time:3},
+              {peer:'112233445566',text:'no author',time:4},
+              {channel:0,text:'Bo: hi',time:5},
+              {peer:'112233445566',out:true,text:'mine',time:6},
+              {peer:'112233445566',author:'cafe0001',text:'two contacts',time:7}
+            ]};
+            const found=searchSavedMessages([{profile:{id:'meshcore:usb:COM4'},history}],'ann','all');
+            console.log(JSON.stringify({
+              senders:history.messages.map(message=>messageParts(message,history,groupFor(message,history)).sender),
+              threads:[...new Set(history.messages.filter(message=>message.peer).map(message=>groupFor(message,history)))]
+                .map(thread=>titleFor(thread,history)),
+              search:found.map(match=>[match.body,match.sender,match.conversation])
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            # A known author shows their contact name. An unknown or ambiguous one shows the key prefix. A post by the
+            # room server itself, an older post without an author, and our own message keep their usual sender.
+            "senders": ["Ann", "ffeeddcc", "Hilltop room", "Hilltop room", "Bo", "You", "cafe0001"],
+            # Posts stay in the room's conversation.
+            "threads": ["Hilltop room"],
+            "search": [["hello", "Ann", "Hilltop room"]],
+        })
+
+
 if __name__ == "__main__":
     unittest.main()

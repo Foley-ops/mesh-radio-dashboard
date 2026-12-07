@@ -1286,6 +1286,9 @@ def legacy_inbox(history):
             for name in ("receivedAt", "waitingSince"):
                 if type(item.get(name)) in (int, float):
                     message[name] = item[name]
+            author = item.get("author")
+            if isinstance(author, str) and re.fullmatch(r"[0-9a-f]{8}", author):
+                message["author"] = author
         archive = item.get("removedChannel")
         if isinstance(archive, dict) and all(isinstance(archive.get(key), str) for key in ("id", "name")):
             message["removedChannel"] = {key: archive[key] for key in ("id", "name")}

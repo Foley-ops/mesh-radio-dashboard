@@ -2174,6 +2174,18 @@ class LegacyInboxTest(unittest.TestCase):
         self.assertEqual([message["text"] for message in messages], ["a", "b", "c", "d"])
         self.assertEqual([message.get("waitingSince") for message in messages], [4, None, None, None])
 
+    def test_a_browser_import_keeps_a_room_post_author(self):
+        # Only an 8-digit hexadecimal key prefix is kept as a room server post's author.
+        history = {"messages": [
+            {"text": "a", "time": 1, "peer": "112233445566", "author": "a1b2c3d4"},
+            {"text": "b", "time": 2, "author": "<b>x</b>"}, {"text": "c", "time": 3, "author": "A1B2C3D4"},
+            {"text": "d", "time": 4, "author": "a1b2c3d4e5"}, {"text": "e", "time": 5, "author": 12345678},
+            {"text": "f", "time": 6, "author": "a1b2c3d4", "out": True},
+        ]}
+        messages = bridge.legacy_inbox(history)["messages"]
+        self.assertEqual([message["text"] for message in messages], ["a", "b", "c", "d", "e", "f"])
+        self.assertEqual([message.get("author") for message in messages], ["a1b2c3d4", None, None, None, None, None])
+
 
 class NodeMapTest(unittest.TestCase):
     MESHCORE = ("meshcore", "usb", "COM4")

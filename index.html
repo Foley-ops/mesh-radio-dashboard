@@ -3340,6 +3340,12 @@ function titleFor(id,history=inbox){
   if(kind==='archive')return history.messages.find(m=>m.removedChannel?.id===key)?.removedChannel.name||'Removed channel';
   return kind==='channel'?(history.channels[key]||'Channel '+key):(history.contacts[key]||'Contact '+key.slice(0,12));
 }
+function authorFor(message,history){
+  // Room server posts carry their author's public key prefix. A post by the room server itself keeps its name.
+  const prefix=message.author;
+  if(typeof prefix!=='string'||message.out||message.channel!==undefined||message.peer?.startsWith(prefix))return '';
+  return history.contacts[contactFor(prefix,history)]||prefix;
+}
 function messageParts(message,history,thread){
   const text=message.text??'';
   const split=message.channel!==undefined&&!message.out?text.indexOf(': '):-1;
@@ -3347,7 +3353,7 @@ function messageParts(message,history,thread){
   return {
     body:split<0?text:text.slice(split+2),
     channelSender,
-    sender:message.out?'You':message.channel===undefined?titleFor(thread,history):channelSender||'Channel message'
+    sender:message.out?'You':message.channel===undefined?(authorFor(message,history)||titleFor(thread,history)):channelSender||'Channel message'
   };
 }
 function senderClockWrong(message){
@@ -4074,7 +4080,7 @@ async function receiveInbox(quiet=false,id=activeRadio){
       const message=result.saved_message??{
         channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',
         time:p.sender_timestamp?p.sender_timestamp*1000:now,hops:p.hops,directRoute:p.directRoute,
-        receivedAt:id.startsWith('meshcore:')?now:undefined
+        receivedAt:id.startsWith('meshcore:')?now:undefined,author:p.txt_type===2?p.signature:undefined
       };
       if(!result.saved_message)message.localOnly=true;
       if(message.id&&destination.messages.some(saved=>saved.id===message.id))continue;
