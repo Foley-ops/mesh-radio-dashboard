@@ -84,6 +84,28 @@ class PageTest(unittest.TestCase):
         self.assertIn("<strong>Operator Mode</strong>", advert_help)
         self.assertIn("<strong>Broadcast node announcement</strong> under <strong>Radio actions</strong>", advert_help)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_reply_uses_each_firmwares_mention(self):
+        # MeshCore reads @[name] as a mention. Meshtastic has no mention syntax and would show the brackets,
+        # so Reply there inserts the plain @Name people type by hand.
+        code = "\n".join([
+            function("insertReplyMention"),
+            """const results=[];
+            for(const [core,names] of [[true,['Ann']],[false,['Ann']],[false,['Ann','Bob']],[true,['Ann','Bob']]]){
+              const draft={value:'hi',dataset:{},focus(){}};
+              const messageDraft={replace(text){draft.value=text;return true;}};
+              for(const name of names)insertReplyMention(draft,messageDraft,name,core);
+              results.push(draft.value);
+            }
+            console.log(JSON.stringify(results));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        # Replying to someone else swaps the earlier mention instead of adding a second one.
+        self.assertEqual(json.loads(result.stdout), ["@[Ann] hi", "@Ann hi", "@Bob hi", "@[Bob] hi"])
+        # Messages and Operator Mode both pass the radio's firmware.
+        self.assertIn("const reply=name=>insertReplyMention($('draft'),chatMessageDraft,name,meshcoreMode());", PAGE)
+        self.assertIn("insertReplyMention(pane.draft,pane.messageDraft,name,id.startsWith('meshcore:'));", PAGE)
+
 
 def page_code(pattern):
     found = re.search(pattern, PAGE)

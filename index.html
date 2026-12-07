@@ -3560,8 +3560,8 @@ function addEmojiPicker(draft,send, messageDraft){
 }
 const chatMessageDraft=watchMessageDraft($('draft'),()=>messageByteLimit(activeRadio,active));
 const syncChatEmojiPicker=addEmojiPicker($('draft'),$('send'),chatMessageDraft);
-function insertReplyMention(draft,messageDraft,name){
-  const mention='@['+name+']';
+function insertReplyMention(draft,messageDraft,name,core){
+  const mention=core?'@['+name+']':'@'+name;
   const previous=draft.dataset.replyMention;
   let text=draft.value;
   if(previous&&text.startsWith(previous+' '))text=text.slice(previous.length+1);
@@ -3864,7 +3864,7 @@ function renderChat(){
     hint.textContent=active?'No messages saved for this conversation.':'Import your radio channels and inbox to get started.';
     bubbles.append(hint);
   }
-  const reply=name=>insertReplyMention($('draft'),chatMessageDraft,name);
+  const reply=name=>insertReplyMention($('draft'),chatMessageDraft,name,meshcoreMode());
   for(const message of messages){
     const bubble=messageBubble(message,inbox,reply);
     markSearchTarget(bubble,message,chatSearchTarget);
@@ -4488,7 +4488,7 @@ function updateOperatorHistory(id){
     const reply=(name,thread)=>{
       if(!canSendTo(thread,inboxFor(id),id))return;
       if(pane.conversation.value!==thread)selectOperatorConversation(pane,thread);
-      insertReplyMention(pane.draft,pane.messageDraft,name);
+      insertReplyMention(pane.draft,pane.messageDraft,name,id.startsWith('meshcore:'));
     };
     for(const message of visible){
       const bubble=messageBubble(message,history,reply,!conversation);
