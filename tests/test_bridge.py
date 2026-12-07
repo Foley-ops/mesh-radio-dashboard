@@ -8,6 +8,7 @@ import http.client
 import io
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -1139,6 +1140,71 @@ class SettingsReadTest(unittest.TestCase):
         sections = {section["name"]: section["fields"] for section in bridge.meshtastic_settings_sections(device)}
         self.assertIn({"label": "Node name", "value": "Hilltop"}, sections["Device"])
         self.assertIn({"label": "Region", "value": "250"}, sections["LoRa"])
+
+
+    def test_settings_name_the_hardware_and_firmware_plainly(self):
+        # Both settings boards use the names Overview's Firmware and hardware card uses.
+        config = localonly_pb2.LocalConfig()
+        config.lora.use_preset = True
+        device, _ = meshtastic_device("2.7.15")
+        replies = {"send_appstart": {"name": "Hilltop"}, "send_device_query": {"model": "T-Beam", "ver": "2.7.15"}}
+        device.run = lambda name: {"data": replies[name]}
+        device.interface.localNode.localConfig = config
+        device.interface.localNode.channels = [None] * 8
+        device.read_lora_settings = lambda: config.lora
+        meshtastic = {section["name"]: section["fields"] for section in bridge.meshtastic_settings_sections(device)}
+
+        class Commands:
+            async def send_appstart(self):
+                return Event(EventType.SELF_INFO, {"name": "Base"})
+
+            async def send_device_query(self):
+                return Event(EventType.DEVICE_INFO, {"model": "RAK4631", "ver": "1.17.1"})
+
+            async def get_autoadd_config(self):
+                return None
+
+            async def get_tuning(self):
+                return None
+
+        meshcore = {section["name"]: section["fields"]
+                    for section in asyncio.run(bridge.meshcore_settings_sections(Commands()))}
+        for device_fields, model, firmware in ((meshtastic["Device"], "T-Beam", "2.7.15"),
+                                               (meshcore["Device"], "RAK4631", "1.17.1")):
+            with self.subTest(model=model):
+                self.assertIn({"label": "Hardware model", "value": model}, device_fields)
+                self.assertIn({"label": "Firmware version", "value": firmware}, device_fields)
+
+
+class CommandLabelTest(unittest.TestCase):
+    def test_readings_use_the_overview_card_titles(self):
+        # Radio actions lists these commands. The same reading must not have two names.
+        page = (support.ROOT / "index.html").read_text("utf-8")
+        cards = re.search(r"(?m)^const cards=\{(.*?)\};", page)
+        self.assertIsNotNone(cards, "The page's Overview card titles are missing")
+        titles = dict(re.findall(r"(\w+):'([^']+)'", cards.group(1)))
+        self.assertEqual(len(titles), 6)
+        for command, title in titles.items():
+            with self.subTest(command=command):
+                self.assertEqual(bridge.LABELS.get(command), title)
+
+    def test_commands_are_not_shown_by_their_library_names(self):
+        # Library names are shortened ("loc", "advert", "stats"); the command list spells them out.
+        for firmware in ("meshcore", "meshtastic"):
+            for entry in bridge.catalog(firmware):
+                with self.subTest(firmware=firmware, command=entry["id"]):
+                    self.assertNotRegex(entry["label"], r"(?i)\b(?:get stats|stats|req|sync|coords|tx|autoadd|freq|vars?|"
+                                                        r"loc|env|base|multi|acks|advert|self|msg)\b")
+                    self.assertNotIn("_", entry["label"])
+
+    def test_every_command_has_a_chosen_name(self):
+        # Only these library names already read as plain English, so they may be shown as they are.
+        plain = {"get_channel", "set_channel", "get_contacts", "reset_path", "remove_contact", "set_name", "set_time",
+                 "set_radio", "set_tuning", "set_path_hash_mode", "reboot"}
+        for firmware in ("meshcore", "meshtastic"):
+            for entry in bridge.catalog(firmware):
+                with self.subTest(firmware=firmware, command=entry["id"]):
+                    self.assertTrue(entry["id"] in bridge.LABELS or entry["id"] in plain)
 
 
 class LibraryExitTest(unittest.TestCase):

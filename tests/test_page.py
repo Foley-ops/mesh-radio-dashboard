@@ -296,6 +296,116 @@ class RemoteStatusPageTest(unittest.TestCase):
                                                      "own": "90 s"})
 
 
+class ReadableNamesPageTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_overview_shows_plain_names_units_and_durations(self):
+        code = "\n".join([
+            page_code(r"(?m)^const pretty=.*$"),
+            page_code(r"(?ms)^const units=.*?^function responseValue\(.*?^\}"), function("overviewUptime"),
+            function("fieldLabel"), page_code(r"(?m)^const overviewDurations=.*$"), function("overviewReading"),
+            function("overviewMetrics"),
+            """console.log(JSON.stringify({
+              labels:['fw ver','max_channels','tx_air_secs','recv','hopsAway','someNewField','new_field'].map(fieldLabel),
+              durations:[['uptime_secs',93784],['tx_air_secs',12],['rx_air_secs',0]]
+                .map(([key,value])=>overviewReading(key,value,true)),
+              meshtasticPower:overviewReading('tx_power',0,false),
+              meshcorePower:overviewReading('tx_power',0,true)===responseNumbers.format(0)+' dBm',
+              regions:[overviewReading('region','EU_868',false),overviewReading('region','UNSET',false)],
+              percents:[['channel_utilization',13.586667,13.59],['tx_air_utilization',0.028027777,0.03],['battery_percent',85,85],
+                ['tx_air_utilization',0.005,0.01],['tx_air_utilization',0,0]]
+                .map(([key,value,shown])=>responseValue(key,value)===shown.toLocaleString()+'%'),
+              tiny:[responseValue('airUtilTx',0.0041667),
+                overviewMetrics({data:{get_stats_radio:{data:{channel_utilization:0.0017}},
+                  get_stats_core:{data:{tx_air_utilization:0.0049}}},battery:{}},false).map(([,shown])=>shown)]
+                .flat().map(shown=>shown==='<'+(0.01).toLocaleString()+'%'),
+              degrees:responseValue('adv_lat',40.5)===responseNumbers.format(40.5)+'\u00b0'
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            "labels": ["Protocol version", "Channel slots", "Time transmitting", "Packets received", "Recorded hop count",
+                       "Some new field", "New field"],
+            "durations": ["1d 2h", "12s", "0s"],
+            # Meshtastic uses 0 for the region's default power. MeshCore's 0 dBm is a real setting.
+            "meshtasticPower": "Automatic", "meshcorePower": True,
+            "regions": ["EU 868", "Not set"],
+            # Meshtastic reports up to seven decimals; two keep small values readable.
+            "percents": [True, True, True, True, True],
+            # A value above zero never rounds down to 0%.
+            "tiny": [True, True, True],
+            "degrees": True,
+        })
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_overview_tiles_never_round_a_reading_down_to_zero(self):
+        code = "\n".join([
+            page_code(r"(?m)^const responseNumbers=.*$"), function("percentText"),
+            page_code(r"(?m)^const readingHealth=.*$"), function("addTelemetryTile"),
+            """const element=()=>({textContent:'',children:[],dataset:{},style:{setProperty(){}},classList:{toggle(){}},
+              setAttribute(){},append(...children){this.children.push(...children)}});
+            const document={createElement:element},tiles=[],target={append(tile){tiles.push(tile)}};
+            const values=[[0.0017,'<'+(0.01).toLocaleString()],[0.0049,'<'+(0.01).toLocaleString()],[0.005,(0.01).toLocaleString()],
+              [0,(0).toLocaleString()],[13.586667,(13.59).toLocaleString()],[85,(85).toLocaleString()]];
+            for(const [value] of values)addTelemetryTile(target,{title:'Transmit airtime',value,unit:'%',fill:value});
+            console.log(JSON.stringify(tiles.map((tile,index)=>{
+              const number=tile.children[1];
+              return number.textContent===values[index][1]&&number.children[0].textContent==='%';
+            })));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), [True] * 6)
+
+    def test_a_radio_without_a_position_shows_dashes(self):
+        # MeshCore reports 0, 0 when no position is set. One zero alone is a real place on the equator or meridian.
+        readings = function("renderRadioReadings")
+        self.assertIn("const noPosition=values.adv_lat===0&&values.adv_lon===0;", readings)
+        self.assertIn("const shown=noPosition&&(key==='adv_lat'||key==='adv_lon')?null:value;", readings)
+        self.assertIn("overviewReading(key,shown,meshcore)", readings)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_command_fields_use_plain_names_and_mark_only_optional_values(self):
+        code = "\n".join([
+            page_code(r"(?m)^const pretty=.*$"), function("parameterType"), page_code(r"(?ms)^const parameterLabels=.*?\};"),
+            function("form"),
+            """const shown=[],elements={command:{},fields:{replaceChildren(){shown.length=0},append(label){shown.push(label)}}};
+            const $=id=>elements[id];
+            const document={createElement:tag=>({tag,textContent:'',append(child){this.input=child}})};
+            const commands=[
+              {id:'send_advert',params:[{name:'flood',type:"<class 'bool'>",default:false,required:false}]},
+              {id:'set_tx_power',params:[{name:'val',type:"<class 'int'>",required:true}]},
+              {id:'set_custom_var',params:[{name:'key',type:"<class 'str'>",required:true},
+                {name:'value',type:"<class 'str'>",required:true}]},
+              {id:'get_contacts',params:[{name:'lastmod',type:"<class 'int'>",default:0,required:false},
+                {name:'timeout',type:"<class 'float'>",default:null,required:false},
+                {name:'path_hash',type:'',default:true,required:false}]},
+              {id:'remove_contact',params:[{name:'key',type:"<class 'str'>",required:true}]}];
+            const labels={};
+            for(const command of commands){
+              elements.command.value=command.id;form();
+              labels[command.id]=shown.map(label=>[label.textContent,label.input.type||'text']);
+            }
+            console.log(JSON.stringify(labels));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            # A checkbox can always be left unticked, so it has no "(optional)" note.
+            "send_advert": [["Via repeaters (flood)", "checkbox"]],
+            "set_tx_power": [["Transmit power (dBm)", "number"]],
+            # A name for one command comes before the shared one.
+            "set_custom_var": [["Variable name", "text"], ["Value", "text"]],
+            "get_contacts": [["Changed since, in Unix seconds (optional)", "number"],
+                             ["Timeout in seconds (optional)", "number"], ["Path hash", "checkbox"]],
+            "remove_contact": [["Contact public key", "text"]],
+        })
+
+    def test_counts_use_the_singular_for_one(self):
+        for phrase in ("(count===1?' message.':' messages.')", "(count===1?' message':' messages')+' before the inbox read",
+                       "(unread===1?' slot is':' slots are')", "(channelCount===1?' channel and ':' channels and ')",
+                       "(contactCount===1?' contact.':' contacts.')", "(count===1?' channel imported.':' channels imported.')"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, PAGE)
+
+
 class ExternalPowerPageTest(unittest.TestCase):
     def test_readings_say_external_power_instead_of_a_charge(self):
         self.assertIn("const batterySource=charge.external?'External power':", function("renderTelemetry"))
