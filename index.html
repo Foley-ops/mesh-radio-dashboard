@@ -17,9 +17,9 @@ dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#2
 .radio-tools[hidden],.radio-tools button[hidden]{display:none}.radio-tools label{display:flex;align-items:center;gap:6px}.switch-radio{display:flex;align-items:center;gap:8px}.switch-radio small.online{color:var(--accent)}
 #operator[hidden]{display:none}
 #operator{display:grid;gap:16px}
-#operatorPanels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:start;min-width:0}
+#operatorPanels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:stretch;min-width:0}
 .operator-chat-tools{border-top:1px solid var(--line);padding-top:10px}
-main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-direction:column;gap:10px;min-width:0}.operator-panel h2{margin:0}.operator-toolbar{justify-content:space-between;align-items:flex-start}.operator-status{color:var(--muted);font-size:.875rem}.operator-panel label{margin:0}.operator-panel select{width:100%;min-width:0}.operator-panel .bubbles{height:clamp(220px,45vh,530px);max-height:none;background:#101b24;padding:12px;border:1px solid var(--line);border-radius:8px}.operator-panel .compose textarea{width:100%}.operator-panel .compose button{flex-shrink:0}.operator-actions{gap:6px}.operator-actions button{padding:5px 9px;font-size:.875rem}.operator-feedback{min-height:1.3em;margin:0;font-size:.875rem}.operator-older{align-self:start;padding:4px 9px;font-size:.875rem}.operator-older[hidden],.operator-actions button[hidden]{display:none}
+main.operator-active{max-width:1440px}.operator-panel{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:10px;min-width:0}.operator-panel>*{grid-column:1/-1}.operator-panel>.operator-status{grid-area:2/1;display:flex;align-items:center;min-height:30px}.operator-panel>.operator-actions:not(.operator-chat-tools){grid-area:2/2;align-self:center}.operator-panel h2{margin:0}.operator-toolbar{justify-content:space-between;align-items:flex-start}.operator-status{color:var(--muted);font-size:.875rem}.operator-panel label{margin:0}.operator-panel select{width:100%;min-width:0}.operator-panel .bubbles{height:clamp(220px,45vh,530px);max-height:none;background:#101b24;padding:12px;border:1px solid var(--line);border-radius:8px}.operator-panel .compose textarea{width:100%}.operator-panel .compose button{flex-shrink:0}.operator-actions{gap:6px}.operator-actions button{padding:5px 9px;font-size:.875rem}.operator-feedback{min-height:1.3em;margin:0;font-size:.875rem}.operator-older{align-self:start;padding:4px 9px;font-size:.875rem}.operator-older[hidden],.operator-actions button[hidden]{display:none}
 .radio-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin-top:12px}
 .radio-field{min-width:0;max-width:100%}.radio-field label{display:block;margin:0 0 6px}
 .radio-picker-row{display:flex;align-items:center;gap:8px;min-width:0}
@@ -208,17 +208,17 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .status::before,.switch-radio small[data-tone]::before{
   content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor
 }
-.radio-toolbar{align-items:end;margin-top:13px;padding:13px 14px;background:#101d2a;border:1px solid var(--line);border-radius:10px}
+.radio-toolbar{align-items:end;margin-top:12px;padding:13px 14px;background:#101d2a;border:1px solid var(--line);border-radius:10px}
 .radio-toolbar button,.radio-toolbar select,.radio-toolbar .radio-tools label{min-height:39px}
 .radio-toolbar .radio-tools label{font-size:.84rem}
 .radio-field label{font-size:.79rem;font-weight:650}
-.workspace-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:18px 0 20px;
+.workspace-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:16px 0;
   padding:4px;border:1px solid var(--line);border-radius:9px;background:#0c1825}
-.tabs{flex:1;gap:4px;margin:0}
+.tabs{flex:1;gap:2px;margin:0}
 .tabs:empty{display:none}
 .workspace-nav:has(.tabs:empty){display:none}
 .workspace-nav #operatorMode{margin-left:auto;min-height:41px;color:#c6f8e9;border-color:#387166}
-.tabs button{position:relative;min-height:41px;background:transparent;border-color:transparent;color:var(--muted);padding:8px 12px;font-weight:600}
+.tabs button{position:relative;min-height:41px;background:transparent;border-color:transparent;color:var(--muted);padding:8px 10px;font-weight:600}
 .tabs button:hover,.tabs button:focus-visible{color:var(--text);border-color:var(--line)}
 .tabs button[aria-pressed=true],#operatorMode[aria-pressed=true]{background:var(--selected-bg);border-color:var(--selected-line);color:var(--selected-text)}
 #addRadio[aria-expanded=true]{background:var(--selected-bg);border-color:var(--selected-line);color:var(--selected-text)}
@@ -227,7 +227,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #notice.error{background:var(--bad-bg);border-color:var(--bad-line);color:#ffccc7}
 #inboxPollNotice{margin:0 0 16px;padding:10px 13px;background:var(--tone-bg);color:var(--tone);border:1px solid var(--tone-line);border-radius:8px;white-space:pre-line}
 #inboxPollNotice:empty{display:none}
-#overview{gap:19px}
+#overview{gap:16px}
 #overview[hidden]{display:none}
 .overview-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;grid-column:1/-1}
 .overview-heading h2{margin:0}
@@ -371,7 +371,15 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .radio-settings-fields dd{font-weight:600}
 .operator-panel .bubbles,.chat .bubbles{background:var(--surface-inset)}
 .chat{grid-template-rows:auto auto minmax(210px,1fr) auto;gap:8px}
+.chat>h2{margin:0}
+.bubbles>p.muted:only-child{margin:auto;max-width:30ch;text-align:center}
+.chat-tools button,.operator-chat-tools button{flex:1 1 auto}
+.chat-tools{gap:8px}.chat-tools button{padding-inline:12px}
 .chat .bubbles{border:1px solid var(--line);padding:13px;border-radius:8px}
+/* The chat card keeps its own height, so a long conversation list leaves no gap above the message box.
+   A short conversation's log keeps a steady height, so the message box doesn't move as the first messages arrive. */
+.chat{align-self:start}
+@media(min-width:651px){.chat .bubbles{min-height:min(55vh,360px)}}
 .bubble{background:#1c3348;border:1px solid #2b4b64}
 .bubble.out{background:#1b4038;border-color:#30745f}
 @media(max-width:760px){
