@@ -823,8 +823,11 @@ class MeshtasticRadio:
         if action == "get_bat":
             voltage = metrics.get("voltage")
             charge = metrics.get("batteryLevel")
+            # The firmware reports a level above 100 while the radio runs on external power.
+            powered = {"external_power": True} if isinstance(charge, int) and charge > 100 else {}
             return event("battery_info", level=round(voltage * 1000) if voltage else None,
-                         reported_battery_percent=charge if isinstance(charge, int) and 0 <= charge <= 100 else None)
+                         reported_battery_percent=charge if isinstance(charge, int) and 0 <= charge <= 100 else None,
+                         **powered)
         if action == "get_stats_core":
             return event("stats_core", uptime_secs=metrics.get("uptimeSeconds"), tx_air_utilization=metrics.get("airUtilTx"))
         if action == "get_stats_radio":

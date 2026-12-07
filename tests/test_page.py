@@ -296,5 +296,37 @@ class RemoteStatusPageTest(unittest.TestCase):
                                                      "own": "90 s"})
 
 
+class ExternalPowerPageTest(unittest.TestCase):
+    def test_readings_say_external_power_instead_of_a_charge(self):
+        self.assertIn("const batterySource=charge.external?'External power':", function("renderTelemetry"))
+        readings = function("renderRadioReadings")
+        self.assertIn("const entries=id==='get_bat'&&charge.external?[['power_source','External power'],", readings)
+        self.assertIn("...Object.entries(values).filter(([key,value])=>key==='level'&&Number.isFinite(value))]"
+                      ":Object.entries(values);", readings)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_external_power_skips_the_voltage_estimate(self):
+        code = "\n".join([
+            page_code(r"(?m)^const responseNumbers=.*$"), function("isBatteryVoltage"), function("capacityTone"),
+            function("batteryReading"), function("overviewMetrics"),
+            """const read=data=>batteryReading({get_bat:{event:'battery_info',data}});
+            const external=read({level:4100,reported_battery_percent:null,external_power:true});
+            console.log(JSON.stringify({
+              external,
+              reported:read({level:3950,reported_battery_percent:80}),
+              meshcore:read({level:3900}),
+              overview:overviewMetrics({data:{},battery:external},false)
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        # A charging battery's voltage would read as about 90%, so the estimate is skipped on external power.
+        self.assertEqual(json.loads(result.stdout), {
+            "external": {"percent": None, "level": 4100, "external": True, "tone": "neutral", "samples": []},
+            "reported": {"percent": 80, "level": 3950, "tone": "good", "samples": []},
+            "meshcore": {"percent": 75, "level": 3900, "estimated": True, "tone": "good", "samples": [3900]},
+            "overview": [["Power", "External power", "neutral"], ["Voltage", "4.10 V", "neutral"]],
+        })
+
+
 if __name__ == "__main__":
     unittest.main()

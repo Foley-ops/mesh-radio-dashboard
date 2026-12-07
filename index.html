@@ -1217,7 +1217,9 @@ function capacityTone(percent){
 }
 function batteryReading(data,previous,checkedAt=new Date()){
   const result=data.get_bat;
-  const {reported_battery_percent:reported,level}=result?.event==='command_error'?{}:result?.data||{};
+  const {reported_battery_percent:reported,level,external_power:external}=result?.event==='command_error'?{}:result?.data||{};
+  // On external power a charging battery's voltage would read as nearly full, so skip the estimate.
+  if(external===true)return {percent:null,level,external:true,tone:'neutral',samples:[]};
   if(Number.isFinite(reported)&&reported>=0&&reported<=100){
     return {percent:reported,level,tone:capacityTone(reported),samples:[]};
   }
@@ -1283,7 +1285,7 @@ function renderTelemetry(target,data,charge,meshcore){
   const battery=data.get_bat?.data||{},radio=data.get_stats_radio?.data||{};
   const packets=data.get_stats_packets?.data||{},metrics=data.get_stats_core?.data||{};
   const voltage=Number.isFinite(charge.level)&&charge.level>0?(charge.level/1000).toFixed(2)+' V':'';
-  const batterySource=charge.percent===null?'Charge unavailable':charge.estimated?'Estimated from recent voltage':'Reported by radio';
+  const batterySource=charge.external?'External power':charge.percent===null?'Charge unavailable':charge.estimated?'Estimated from recent voltage':'Reported by radio';
   addTelemetryTile(target,{title:'Battery charge',value:charge.percent,unit:'%',fill:charge.percent,tone:charge.tone,
     estimated:charge.estimated,detail:[batterySource,voltage].filter(Boolean).join(' · ')});
   if(!meshcore){
@@ -1320,7 +1322,9 @@ function renderRadioReadings(telemetry,readings,data,charge,meshcore){
     const result=data[id],values=result?.data;
     if(!meshcore&&id==='get_stats_packets'&&!result)continue;
     if(result?.event!=='command_error'&&values&&typeof values==='object'&&Object.keys(values).length){
-      const entries=Object.entries(values);
+      // On external power the radio reports no charge. Show that and the voltage, if known.
+      const entries=id==='get_bat'&&charge.external?[['power_source','External power'],
+        ...Object.entries(values).filter(([key,value])=>key==='level'&&Number.isFinite(value))]:Object.entries(values);
       if(id==='get_bat'&&charge.estimated)entries.splice(1,0,['battery_percent',charge.percent]);
       const free=id==='get_bat'?storageFreePercent(data):null;
       if(free!==null)entries.push(['storage_free',free]);
@@ -2000,6 +2004,8 @@ function overviewMetrics(snapshot,meshcore){
   const {data,battery}=snapshot,metrics=[];
   if(Number.isFinite(battery.percent)){
     metrics.push(['Battery',(battery.estimated?'≈':'')+responseNumbers.format(battery.percent)+'%',battery.tone]);
+  }else if(battery.external){
+    metrics.push(['Power','External power','neutral']);
   }
   if(Number.isFinite(battery.level)&&battery.level>0){
     metrics.push(['Voltage',(battery.level/1000).toFixed(2)+' V','neutral']);
