@@ -77,6 +77,13 @@ class PageTest(unittest.TestCase):
         self.assertEqual(PAGE.count("chatRequest('scan_channel_library'"), 1)
         self.assertIn("$('scanChannelLibrary').onclick=()=>runChannelLibrary(", PAGE)
 
+    def test_advert_help_points_to_operator_mode(self):
+        # The Send advert button is only in Operator Mode panes, so the help says where to find it.
+        # Radio actions has the same broadcast for anyone not using Operator Mode.
+        advert_help = page_code(r"<p>To announce a MeshCore radio.*?</p>")
+        self.assertIn("<strong>Operator Mode</strong>", advert_help)
+        self.assertIn("<strong>Broadcast node announcement</strong> under <strong>Radio actions</strong>", advert_help)
+
 
 def page_code(pattern):
     found = re.search(pattern, PAGE)
