@@ -51,6 +51,11 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
 }
+# Files the page loads besides itself, by exact URL path. Nothing else on disk is served.
+STATIC_FILES = {
+    "/vendor/leaflet/leaflet.js": ("vendor/leaflet/leaflet.js", "text/javascript; charset=utf-8"),
+    "/vendor/leaflet/leaflet.css": ("vendor/leaflet/leaflet.css", "text/css; charset=utf-8"),
+}
 BLE_ADDRESS = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}|[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}")
 # /dev/serial/by-id names can contain ':' (ESP32 radios use their MAC as the USB serial number).
 SERIAL_PORT = re.compile(r"COM[1-9][0-9]*|/dev/(?:[A-Za-z0-9_+-][A-Za-z0-9._+:-]*/)*[A-Za-z0-9_+-][A-Za-z0-9._+:-]*")
@@ -71,7 +76,8 @@ REQUEST_TIMEOUT = 65
 # try again.
 CHANNEL_SCAN_TIMEOUT = 240
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
-BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings", "get_radio_settings", "get_meshtastic_device_config"}
+BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings", "get_radio_settings", "get_meshtastic_device_config",
+                      "node_map"}
 BLUETOOTH_CHECK_INTERVAL = 2
 BLUETOOTH_PAUSED = ("This radio was disconnected. Choose Connect and refresh (Connect in Operator Mode) to connect it "
                     "again.")
@@ -557,6 +563,91 @@ async def scan_nodes(key):
             radio.unsubscribe(subscription)
 
 
+def map_point(lat, lon):
+    """A latitude and longitude in degrees to put on the map, or None. Radios report 0, 0 for no location."""
+    if not all(type(value) in (int, float) and isfinite(value) for value in (lat, lon)):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
+        return None
+    return {"lat": float(lat), "lon": float(lon)}
+
+
+def meshtastic_place(position):
+    """Where a Meshtastic node says it is. A node can blur its location to a grid square; accuracy_m is then half
+    the square's side, in metres."""
+    if not isinstance(position, dict):
+        return None
+    lat, lon = position.get("latitude"), position.get("longitude")
+    if lat is None and lon is None and type(position.get("latitudeI")) is int and type(position.get("longitudeI")) is int:
+        lat, lon = position["latitudeI"] * 1e-7, position["longitudeI"] * 1e-7
+    point = map_point(lat, lon)
+    if point is None:
+        return None
+    bits = position.get("precisionBits")
+    lat_i, lon_i = position.get("latitudeI"), position.get("longitudeI")
+    if bits is None and type(lat_i) is int and type(lon_i) is int:
+        # The radio's saved node list leaves precisionBits out. A blurred location is the centre of its grid square,
+        # so bit 31 - bits is set and every bit below it is clear. Meshtastic offers 10 to 19 bits for blurring.
+        for precision in range(10, 20):
+            low = 31 - precision
+            if lat_i & ((2 << low) - 1) == 1 << low and lon_i & ((2 << low) - 1) == 1 << low:
+                bits = precision
+                break
+    point["accuracy_m"] = round(2 ** (32 - bits) * 1e-7 * 111320 / 2) if type(bits) is int and 0 < bits < 32 else None
+    return point
+
+
+def meshcore_node_map(own, contacts):
+    """The radio's location and its saved contacts that have one, as the radio stored them."""
+    nodes = []
+    for public_key, contact in (contacts or {}).items():
+        place = map_point(contact.get("adv_lat"), contact.get("adv_lon")) if isinstance(contact, dict) else None
+        if place is None:
+            continue
+        hops = contact.get("out_path_len")
+        heard = contact.get("lastmod") or contact.get("last_advert")
+        nodes.append({
+            "id": public_key, "name": contact.get("adv_name") or None, "role": DISCOVERY_TYPES.get(contact.get("type")),
+            "hops": hops if type(hops) is int and 0 <= hops <= 63 else None, "snr": None,
+            "last_heard": heard if type(heard) is int and heard > 0 else None,
+            **place, "accuracy_m": None, "details": contact,
+        })
+    own = own or {}
+    place = map_point(own.get("adv_lat"), own.get("adv_lon")) or {"lat": None, "lon": None}
+    return {"self": {"name": own.get("name") or None, **place, "accuracy_m": None}, "nodes": nodes,
+            "total": len(contacts or {})}
+
+
+def meshtastic_node_map(device):
+    """The radio's location and the nodes in its node list that have one. Nothing is sent to the radio."""
+    known = device.scan_nodes()["data"]["nodes"]
+    nodes = []
+    for node in known:
+        place = meshtastic_place((node.get("details") or {}).get("position"))
+        if place is not None:
+            nodes.append({**node, **place})
+    mine = device.interface.getMyNodeInfo() or {}
+    user = mine.get("user") or {}
+    place = meshtastic_place(mine.get("position")) or {"lat": None, "lon": None, "accuracy_m": None}
+    return {"self": {"name": user.get("longName") or user.get("shortName"), **place}, "nodes": nodes,
+            "total": len(known)}
+
+
+async def read_node_map(key):
+    """Every node the radio already knows that has a location, for the map. This only reads what the radio has
+    stored, so nothing is transmitted: MeshCore's node scan, which broadcasts, is never used here."""
+    device = await connect(key)
+    if isinstance(device, MeshtasticRadio):
+        data = await asyncio.to_thread(meshtastic_node_map, device)
+    else:
+        own = await device.commands.send_appstart()
+        contacts = await device.commands.get_contacts()
+        if own is None or own.type != EventType.SELF_INFO or contacts is None or contacts.type != EventType.CONTACTS:
+            raise RuntimeError("The radio did not return its saved contacts. Choose Refresh map to try again.")
+        data = meshcore_node_map(own.payload, contacts.payload)
+    return node_details({"event": "node_map", "data": data})
+
+
 async def execute(key, action, args, *, background=False, resume=False):
     endpoint = key[1:]
     if action == "disconnect":
@@ -576,6 +667,8 @@ async def execute(key, action, args, *, background=False, resume=False):
             return {"skipped": True}
         if action == "get_radio_settings":
             return await read_radio_settings(key)
+        if action == "node_map":
+            return await read_node_map(key)
         if action in {"get_lora_settings", "set_lora_settings"}:
             return await meshtastic_lora_settings(key, action, args)
         if action in {"get_meshtastic_device_config", "set_meshtastic_device_config"}:
@@ -969,6 +1062,7 @@ def catalog(protocol="meshcore"):
 BOOLEAN_PREFERENCES = {
     "radio.dashboard.operatorMode", "radio.dashboard.keepOthersRefreshed",
     "radio.dashboard.receiveFromBoth", "radio.dashboard.overviewAll",
+    "radio.dashboard.nearbyMap", "radio.dashboard.streetMap",
 }
 
 
@@ -1079,12 +1173,12 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(code, int) and code >= 400:
             super().log_request(code, size)
 
-    def reply(self, data, status=200, kind="application/json; charset=utf-8"):
+    def reply(self, data, status=200, kind="application/json; charset=utf-8", headers=None):
         body = data if isinstance(data, bytes) else json.dumps(data, default=str).encode()
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
-        for name, value in SECURITY_HEADERS.items():
+        for name, value in {**SECURITY_HEADERS, **(headers or {})}.items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
@@ -1108,6 +1202,15 @@ class Handler(BaseHTTPRequestHandler):
             page = page.replace(b"@@APP_VERSION@@", escape(VERSION).encode("ascii"))
             page = page.replace(b"@@PLATFORM@@", PAGE_PLATFORM.encode("ascii"))
             return self.reply(page, kind="text/html; charset=utf-8")
+        if parsed.path in STATIC_FILES:
+            # The map library. <script> and <link> can't send the access key, and the files are public code.
+            name, kind = STATIC_FILES[parsed.path]
+            try:
+                body = (Path(__file__).parent / name).read_bytes()
+            except OSError:
+                return self.reply({"error": "Route unavailable."}, 404)
+            # Other sites can't load it to detect that the dashboard is running.
+            return self.reply(body, kind=kind, headers={"Cross-Origin-Resource-Policy": "same-origin"})
         if parsed.path == "/api/health":
             return self.health(parse_qs(parsed.query).get("challenge", [""])[0])
         if parsed.path == "/api/updates/status" and not token_matches(self.headers.get("X-Mesh-Token"), token):
@@ -1214,7 +1317,7 @@ class Handler(BaseHTTPRequestHandler):
             background = request.get("background") is True
             resume = request.get("resume") is True
             if background and action not in BACKGROUND_ACTIONS:
-                raise ValueError("Only overview, inbox, and settings reads can run in the background.")
+                raise ValueError("Only overview, inbox, settings, and map reads can run in the background.")
             key = profile(active_profile(request.get("radio")))
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
             changes_radio = action in {

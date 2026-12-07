@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import json
 import re
+import shutil
+import subprocess
 import unittest
 
 from support import ROOT
@@ -9,8 +12,8 @@ PAGE = (ROOT / "index.html").read_text("utf-8")
 
 class PageTest(unittest.TestCase):
     def test_every_api_call_sends_the_access_key(self):
-        # Only the sign-in request may skip api(), which adds X-Mesh-Token to every request.
-        self.assertEqual(re.findall(r"fetch\(([^,)]*)", PAGE), ["'/api/sign-in'", "path"])
+        # Only the sign-in request and the street map check may skip api(), which adds X-Mesh-Token to every request.
+        self.assertEqual(re.findall(r"fetch\(([^,)]*)", PAGE), ["'/api/sign-in'", "path", "streetTileProbe"])
         self.assertIn("const headers={'X-Mesh-Token':localStorage.getItem(tokenKey)||''};", PAGE)
         self.assertIn("fetch(path,body?{method:'POST',headers,body:JSON.stringify(body)}:{headers})", PAGE)
 
@@ -58,6 +61,114 @@ class PageTest(unittest.TestCase):
         choose = "const action=writing?'set_meshtastic_device_config':'get_meshtastic_device_config';"
         self.assertIn(choose, editor.group())
         self.assertIn("{action,args,confirm:writing,background}", editor.group())
+
+
+def page_code(pattern):
+    found = re.search(pattern, PAGE)
+    if found is None:
+        raise AssertionError(f"Not found in the page: {pattern}")
+    return found.group()
+
+
+def function(name):
+    return page_code(r"(?ms)^(?:async )?function " + name + r"\(.*?^\}")
+
+
+class NodeMapPageTest(unittest.TestCase):
+    def test_the_map_reads_without_transmitting(self):
+        call = page_code(r"api\('/api/action',\{action:'node_map'[^}]*\},id\)")
+        self.assertEqual(call, "api('/api/action',{action:'node_map',background:true},id)")
+        # MeshCore's node scan broadcasts. Only the list's Scan for nodes button starts it, after confirming.
+        self.assertEqual(PAGE.count("'scan_nodes'"), 1)
+        self.assertIn("api('/api/action',{action:'scan_nodes',confirm:core},id)",
+                      page_code(r"(?ms)^\$\('scanNodes'\)\.onclick=async\(\)=>\{.*?^\};"))
+
+    def test_the_map_library_comes_from_the_dashboard(self):
+        self.assertEqual(re.findall(r'<script src="([^"]*)"', PAGE), ["/vendor/leaflet/leaflet.js"])
+        self.assertEqual(re.findall(r'<link [^>]*href="([^"]*)"', PAGE), ["/vendor/leaflet/leaflet.css"])
+        for host in ("unpkg", "jsdelivr", "cdnjs", "googleapis"):
+            self.assertNotIn(host, PAGE)
+        # Without the library the rest of the page still works, and the map says what is wrong.
+        self.assertIn("if(typeof L==='undefined'){", function("showNodeMap"))
+
+    def test_street_tiles_follow_the_openstreetmap_tile_policy(self):
+        self.assertIn("const streetTileUrl='https://tile.openstreetmap.org/{z}/{x}/{y}.png';", PAGE)
+        self.assertIn("const tileReferrer='strict-origin-when-cross-origin';", PAGE)
+        self.assertIn("L.tileLayer(streetTileUrl,{maxZoom:19,referrerPolicy:tileReferrer,attribution:streetAttribution})",
+                      PAGE)
+        self.assertIn('href="https://www.openstreetmap.org/copyright"', page_code(r"(?m)^const streetAttribution=.*$"))
+
+    def test_the_tile_check_carries_no_key(self):
+        self.assertIn("const streetTileProbe='https://tile.openstreetmap.org/0/0/0.png';", PAGE)
+        probe = page_code(r"fetch\(streetTileProbe,\{[^}]*\}\)")
+        self.assertIn("credentials:'omit'", probe)
+        self.assertNotIn("headers", probe)
+
+    def test_node_names_never_become_html(self):
+        # Names come from other people's radios. Leaflet reads a string as HTML, so popups are built from elements.
+        self.assertEqual(PAGE.count("innerHTML"), 1)  # As before the map.
+        popups = re.findall(r"\.bindPopup\(([^\n]*?)\)\.addTo", PAGE)
+        self.assertEqual(popups, ["()=>nodeMapPopup(node,core,own)", "()=>ownMapPopup(data.self)"])
+        for name in ("nodeMapPopup", "ownMapPopup"):
+            self.assertNotRegex(function(name), r"innerHTML|insertAdjacentHTML|outerHTML")
+        for method in ("bindTooltip", "setContent", "setPopupContent", "insertAdjacentHTML", "outerHTML"):
+            self.assertNotIn(method, PAGE)
+        icons = re.findall(r"L\.divIcon\(\{([^}]*)\}\)", PAGE)
+        self.assertEqual(len(icons), 2)
+        # Marker icons have no content; the ring label is an element filled with textContent.
+        self.assertEqual([re.findall(r"\bhtml:(\w+)", options) for options in icons], [[], ["label"]])
+
+    def test_map_view_rules(self):
+        draw = function("drawNodeMap")
+        # Nodes heard over the radio set the rings and first view; far-off MQTT nodes would zoom it out.
+        self.assertIn("const local=data.nodes.filter(node=>!node.via_mqtt),basis=local.length?local:data.nodes;", draw)
+        self.assertIn("const rings=own?mapRings(own,basis):[];", draw)
+        # Markers, circles and the first view use place(), which keeps neighbours across 180° beside this radio.
+        self.assertIn("place=node=>L.latLng(node.lat,node.lon+360*Math.round((ref-node.lon)/360));", draw)
+        self.assertNotIn("[node.lat,node.lon]", draw)
+        # Keyboard users reach the popup's Details button at once.
+        self.assertIn("nodeMap.on('popupopen',", function("createNodeMap"))
+        # A finished list scan redraws only the list, so it can't close a popup in Map view.
+        self.assertIn("if(id===activeRadio&&selected==='Nearby nodes'&&$('nearbyMapPanel').hidden)renderNearbyNodes();",
+                      page_code(r"(?ms)^\$\('scanNodes'\)\.onclick=async\(\)=>\{.*?^\};"))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_list_text_is_unchanged_and_map_helpers_work(self):
+        # The list and the map share the role, path and last-heard text. These are the list's texts from before the map.
+        for line in ("const role=nearbyRole(node,core);", "path.textContent=nearbyPath(node);",
+                     "row.insertCell().textContent=nearbyHeard(node);"):
+            self.assertIn(line, function("renderNearbyNodes"))
+        code = "\n".join([
+            page_code(r"(?m)^const earliestRadioTime=.*$"), page_code(r"(?m)^const ringSteps=.*$"),
+            page_code(r"(?ms)^const nearbyRole=.*?;$"), page_code(r"(?ms)^const nearbyPath=.*?;$"),
+            page_code(r"(?ms)^const nearbyHeard=.*?;$"), function("nodeMapKind"), function("mapDistance"),
+            function("mapRings"),
+            """const own={distanceTo:([lat])=>lat*1000};
+            const nodes=count=>Array.from({length:count},(_,index)=>({lat:index+1}));
+            console.log(JSON.stringify({
+              roles:[[{role:'ROUTER_LATE'},false],[{role:null},false],[{role:'Repeater'},true],[{},true]]
+                .map(([node,core])=>nearbyRole(node,core)??null),
+              paths:[{via_mqtt:true,hops:0},{hops:0},{hops:1},{hops:3},{hops:null},{hops:1.5}].map(nearbyPath),
+              heard:[nearbyHeard({last_heard:null}),nearbyHeard({last_heard:100}),
+                nearbyHeard({last_heard:1700000000})===new Date(1700000000000).toLocaleString()],
+              kinds:[[{role:'Room server'},true],[{role:'Companion'},true],[{},false],[{role:'CLIENT_MUTE'},false],
+                [{role:'ROUTER_LATE'},false],[{role:'TAK_TRACKER'},false],[{role:'TAK'},false]]
+                .map(([node,core])=>nodeMapKind(node,core)),
+              distances:[0.4,999.6,1000,2918,12345].map(mapDistance),
+              rings:[mapRings(own,nodes(10)),mapRings(own,[]),mapRings(own,nodes(1)).at(-1),mapRings(own,[{lat:9e6}]),
+                mapRings(own,[{lat:1},{lat:30}]),mapRings(own,[...nodes(19),{lat:5000}])]
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            "roles": ["router late", None, "Repeater", None],
+            "paths": ["Via MQTT", "Direct · 0 hops", "Relayed · 1 hop", "Relayed · 3 hops", "Unknown", "Unknown"],
+            "heard": ["Unknown", "Unknown", True],
+            "kinds": ["room", "client", "client", "client", "repeater", "sensor", "other"],
+            "distances": ["0 m", "1000 m", "1 km", "2.9 km", "12 km"],
+            # A few nodes are all inside the rings; one far node in twenty does not stretch them.
+            "rings": [[5, 10, 15, 20], [0.5, 1, 1.5, 2], 2, [1000, 2000, 3000, 4000], [10, 20, 30, 40], [5, 10, 15, 20]],
+        })
 
 
 if __name__ == "__main__":

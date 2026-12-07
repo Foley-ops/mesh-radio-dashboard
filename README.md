@@ -252,6 +252,25 @@ returns. Use **Disconnect** to pause retries before opening a different
 Bluetooth client, and **Connect and refresh** (**Connect** in Operator Mode)
 to resume.
 
+## Map of nearby nodes
+
+Select a radio, open **Nearby nodes**, and choose **Map**. The map shows
+every node the radio already knows that has reported a location: MeshCore
+saved contacts, or the Meshtastic node list. Loading the map reads what the
+radio has stored and sends nothing over the mesh. Click a node for its
+role, path, last heard time, and distance from your radio, then **Details**
+for everything the radio has about it. A dashed circle marks a Meshtastic
+node that shares only an approximate location. When your radio reports its
+own location, rings show distances from it. Choose **Refresh map** to read
+the radio again.
+
+With **Street map** on, the map shows streets from
+[OpenStreetMap](https://www.openstreetmap.org/copyright). Your browser then
+loads map images from OpenStreetMap's servers, which see your IP address
+and the area you view. With **Street map** off, or when OpenStreetMap can't
+be reached, the map shows nodes on a plain background with distance rings
+and nothing is sent to OpenStreetMap.
+
 ## Your saved data
 
 Profiles, message history, saved channels and their keys, Operator Mode
@@ -280,7 +299,9 @@ radio ID, such as `meshtastic:usb:COM4` or `meshtastic:usb:/dev/ttyACM0`,
 with `radio`. Commands that transmit, change settings, query remote nodes,
 or consume messages require `"confirm":true`. After `disconnect`, a Bluetooth
 radio stays disconnected, and the dashboard stops retrying it, until an
-`overview` request sends `"resume":true`.
+`overview` request sends `"resume":true`. `node_map` returns the nodes the
+radio already knows that have a location. It reads stored data only and
+needs no confirmation.
 
 The bundled MeshCore public channel listings come from the
 [CC0 community catalog](https://github.com/marcelverdult/meshcore-channels).
@@ -298,6 +319,9 @@ directory under the runtime's packages folder.
 
 Source archives for the bundled Meshtastic and Certifi packages are in
 `third-party-source`.
+
+The map uses [Leaflet](https://leafletjs.com) 1.9.4, included unmodified
+in `vendor/leaflet` with its BSD 2-Clause license.
 
 ## License
 

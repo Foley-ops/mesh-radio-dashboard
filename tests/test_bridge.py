@@ -101,6 +101,37 @@ class HttpTest(unittest.TestCase):
         self.assertIn(f'data-platform="{bridge.PAGE_PLATFORM}"'.encode(), data)
         self.assertNotIn(b"@@", data)
 
+    def test_map_library_is_served_without_the_key(self):
+        for path, kind in (("/vendor/leaflet/leaflet.js", "text/javascript; charset=utf-8"),
+                           ("/vendor/leaflet/leaflet.css", "text/css; charset=utf-8")):
+            with self.subTest(path=path):
+                response, data = self.request("GET", path)
+                self.assertEqual(response.status, 200)
+                self.assertEqual(data, (Path(bridge.__file__).parent / path[1:]).read_bytes())
+                self.assertEqual(response.getheader("Content-Type"), kind)
+                for name, value in {**bridge.SECURITY_HEADERS, "Cross-Origin-Resource-Policy": "same-origin"}.items():
+                    self.assertEqual(response.getheader(name), value, name)
+
+    def test_only_the_listed_library_files_are_served(self):
+        paths = ["/vendor/leaflet/LICENSE", "/vendor/leaflet/", "/vendor/leaflet", "/vendor/", "/vendor",
+                 "/vendor/leaflet/leaflet.js.map", "/vendor/leaflet/LEAFLET.JS", "/vendor/leaflet/leaflet.js/",
+                 "/vendor/leaflet/./leaflet.js", "/vendor/leaflet/../../bridge.py", "/vendor/leaflet/../leaflet/leaflet.js",
+                 "/vendor/leaflet/%2e%2e/%2e%2e/bridge.py", "/vendor%2fleaflet%2fleaflet.js",
+                 "/vendor/leaflet/leaflet.js%00", "/index.html", "/bridge.py", "/VERSION"]
+        for path in paths:
+            for headers in ({}, {"X-Mesh-Token": TOKEN}):
+                with self.subTest(path=path, key=bool(headers)):
+                    response, data = self.request("GET", path, headers=headers)
+                    self.assertEqual(response.status, 404 if headers else 401)
+                    self.assertIn("error", json.loads(data))
+
+    def test_map_library_is_refused_to_other_sites(self):
+        response, data = self.request("GET", "/vendor/leaflet/leaflet.js", headers={"Origin": "http://evil.example"})
+        self.assertEqual(response.status, 403)
+        self.assertNotIn(b"Leaflet", data)
+        response, _ = self.request("GET", "/vendor/leaflet/leaflet.js", headers={"Host": f"evil.example:{bridge.PORT}"})
+        self.assertEqual(response.status, 403)
+
     def test_every_response_blocks_framing(self):
         for path in ("/", "/api/health", "/api/dashboard-state"):
             with self.subTest(path=path):
@@ -241,6 +272,23 @@ class HttpTest(unittest.TestCase):
                                  ("overview", {"background": False, "resume": True}),
                                  ("get_msg", {"background": True, "resume": False}),
                                  ("overview", {"background": False, "resume": False})])
+
+    def test_node_map_is_a_read_that_can_run_in_the_background(self):
+        calls = []
+
+        async def execute(key, action, args, **options):
+            calls.append((key[0], action, options["background"]))
+            return {"event": "node_map"}
+
+        headers = {"Content-Type": "application/json", "X-Mesh-Token": TOKEN}
+        with mock.patch.object(bridge, "execute", execute):
+            for radio in ("meshcore:usb:COM4", "meshtastic:ble:AA:BB:CC:DD:EE:FF"):
+                body = {"action": "node_map", "radio": radio, "background": True}
+                response, _ = self.request("POST", "/api/action", body, headers)
+                self.assertEqual(response.status, 200)
+        self.assertEqual(calls, [("meshcore", "node_map", True), ("meshtastic", "node_map", True)])
+        for actions in (bridge.ACTIONS, bridge.MESHTASTIC_ACTIONS, bridge.READ):
+            self.assertNotIn("node_map", actions, "The map read is not a command of its own in the command tabs")
 
     def test_radio_status_needs_the_key(self):
         path = "/api/status?radio=meshtastic:ble:AA:BB:CC:DD:EE:FF"
@@ -1530,6 +1578,164 @@ class InboxTest(unittest.TestCase):
                 asyncio.run(bridge.open_meshtastic(key))
         self.assertIs(made[0], made[2])
         self.assertIsNot(made[0], made[1])
+
+
+class NodeMapTest(unittest.TestCase):
+    MESHCORE = ("meshcore", "usb", "COM4")
+    MESHTASTIC = ("meshtastic", "usb", "/dev/ttyACM0")
+
+    def setUp(self):
+        bridge.locks.clear()
+        self.saved = mock.patch.object(bridge, "dashboard", mock.Mock())
+        self.saved.start()
+        self.addCleanup(self.saved.stop)
+
+    def read(self, key, device):
+        async def connect(requested, **options):
+            self.assertEqual(requested, key)
+            return device
+
+        with mock.patch.object(bridge, "connect", connect):
+            result = asyncio.run(bridge.execute(key, "node_map", {}, background=True))
+        bridge.dashboard.record_radio_result.assert_not_called()  # A map read is not saved to the history.
+        return result
+
+    def test_map_point_keeps_only_real_places(self):
+        self.assertEqual(bridge.map_point(45.5, -122.6), {"lat": 45.5, "lon": -122.6})
+        self.assertEqual(bridge.map_point(0, 10), {"lat": 0.0, "lon": 10.0})
+        self.assertEqual(bridge.map_point(-90, 180), {"lat": -90.0, "lon": 180.0})
+        for lat, lon in ((0, 0), (0.0, 0.0), (None, None), (45.5, None), ("45.5", "-122.6"), (True, 10),
+                         (float("nan"), 10), (10, float("inf")), (90.1, 0), (-91, 0), (0, 180.5), (0, -181)):
+            with self.subTest(lat=lat, lon=lon):
+                self.assertIsNone(bridge.map_point(lat, lon))
+
+    def test_meshtastic_place_reports_how_far_off_a_blurred_location_can_be(self):
+        place = bridge.meshtastic_place({"latitude": 45.5, "longitude": -122.6, "precisionBits": 13})
+        self.assertEqual(place, {"lat": 45.5, "lon": -122.6, "accuracy_m": 2918})
+        self.assertEqual(bridge.meshtastic_place({"latitudeI": 455000000, "longitudeI": -1226000000}),
+                         {"lat": 45.5, "lon": -122.6, "accuracy_m": None})
+        for bits in (32, 0, None, "13", 33):
+            with self.subTest(bits=bits):
+                place = bridge.meshtastic_place({"latitude": 45.5, "longitude": -122.6, "precisionBits": bits})
+                self.assertIsNone(place["accuracy_m"])
+        for position in (None, {}, [], {"latitude": 0, "longitude": 0}, {"latitudeI": 1.5, "longitudeI": 2}):
+            with self.subTest(position=position):
+                self.assertIsNone(bridge.meshtastic_place(position))
+
+    def test_meshtastic_place_recognises_blurring_in_the_saved_node_list(self):
+        # The radio's saved node list leaves precisionBits out. The firmware puts a blurred point at its square's centre.
+        def blur(value, bits):
+            return (value & (-1 << (32 - bits))) + (1 << (31 - bits))
+
+        def position(lat_i, lon_i, **extra):
+            return {"latitudeI": lat_i, "longitudeI": lon_i, "latitude": lat_i * 1e-7, "longitude": lon_i * 1e-7, **extra}
+
+        self.assertEqual(bridge.meshtastic_place(position(455344128, -1226571776))["accuracy_m"], 2918)
+        for lat_i, lon_i in ((455344127, -1226571777), (-338688197, 1512093000)):
+            for bits in range(10, 20):
+                with self.subTest(bits=bits, lat_i=lat_i):
+                    place = bridge.meshtastic_place(position(blur(lat_i, bits), blur(lon_i, bits)))
+                    self.assertEqual(place["accuracy_m"], round(2 ** (32 - bits) * 1e-7 * 111320 / 2))
+            with self.subTest(exact=lat_i):
+                self.assertIsNone(bridge.meshtastic_place(position(lat_i, lon_i))["accuracy_m"])
+        # Both coordinates must sit at a square's centre, and a round number is not a centre.
+        for lat_i, lon_i in ((blur(455344127, 13), -1226571777), (455344127, blur(-1226571777, 13)),
+                             (3 << 27, -(1 << 30)), (3 << 27, blur(-1226571777, 13))):
+            with self.subTest(lat_i=lat_i, lon_i=lon_i):
+                self.assertIsNone(bridge.meshtastic_place(position(lat_i, lon_i))["accuracy_m"])
+        # A reported precisionBits wins: 32 means exact, even when the coordinates happen to look blurred.
+        exact = position(blur(455344127, 13), blur(-1226571777, 13), precisionBits=32)
+        self.assertIsNone(bridge.meshtastic_place(exact)["accuracy_m"])
+
+    def test_meshcore_map_reads_only_the_profile_and_saved_contacts(self):
+        calls = []
+        contacts = {
+            "aa" * 32: {"public_key": "aa" * 32, "type": 2, "adv_name": "Hilltop", "adv_lat": 45.51, "adv_lon": -122.68,
+                        "out_path_len": -1, "lastmod": 0, "last_advert": 1700000000, "adv_name_raw": "48"},
+            "bb" * 32: {"public_key": "bb" * 32, "type": 1, "adv_name": "", "adv_lat": 45.4, "adv_lon": -122.5,
+                        "out_path_len": 2, "lastmod": 1700000500, "last_advert": 1700000000},
+            "cc" * 32: {"public_key": "cc" * 32, "type": 1, "adv_name": "Nowhere", "adv_lat": 0.0, "adv_lon": 0.0},
+        }
+
+        class Commands:
+            # Only these two reads exist here, so any other command, such as one that transmits, would fail.
+            async def send_appstart(self):
+                calls.append("send_appstart")
+                return Event(EventType.SELF_INFO, {"name": "Desk", "adv_lat": 45.52, "adv_lon": -122.67,
+                                                   "public_key": "dd" * 32})
+
+            async def get_contacts(self):
+                calls.append("get_contacts")
+                return Event(EventType.CONTACTS, contacts)
+
+        result = self.read(self.MESHCORE, SimpleNamespace(commands=Commands()))
+        self.assertEqual(calls, ["send_appstart", "get_contacts"])
+        self.assertEqual(result["event"], "node_map")
+        data = result["data"]
+        self.assertEqual(data["self"], {"name": "Desk", "lat": 45.52, "lon": -122.67, "accuracy_m": None})
+        self.assertEqual(data["total"], 3)
+        hilltop, other = data["nodes"]
+        self.assertEqual({key: hilltop[key] for key in ("id", "name", "role", "hops", "last_heard", "lat", "lon")},
+                         {"id": "aa" * 32, "name": "Hilltop", "role": "Repeater", "hops": None,
+                          "last_heard": 1700000000, "lat": 45.51, "lon": -122.68})
+        self.assertEqual(hilltop["details"]["adv_name"], "Hilltop")
+        self.assertEqual((other["name"], other["role"], other["hops"], other["last_heard"]),
+                         (None, "Companion", 2, 1700000500))
+
+    def test_meshcore_map_without_an_own_location(self):
+        own = {"name": "Desk", "adv_lat": 0.0, "adv_lon": 0.0}
+        self.assertEqual(bridge.meshcore_node_map(own, {}),
+                         {"self": {"name": "Desk", "lat": None, "lon": None, "accuracy_m": None}, "nodes": [], "total": 0})
+
+    def test_meshcore_map_fails_plainly_when_the_radio_does_not_answer(self):
+        class Commands:
+            async def send_appstart(self):
+                return Event(EventType.SELF_INFO, {"name": "Desk"})
+
+            async def get_contacts(self):
+                return Event(EventType.ERROR, {"reason": "busy"})
+
+        with self.assertRaises(RuntimeError) as caught:
+            self.read(self.MESHCORE, SimpleNamespace(commands=Commands()))
+        self.assertIn("Refresh map", str(caught.exception))
+
+    def test_meshtastic_map_reads_the_node_list_without_sending(self):
+        own = {"num": 1, "user": {"id": "!00000001", "longName": "Base"}}
+        nodes = {
+            1: own,
+            2: {"num": 2, "user": {"id": "!00000002", "longName": "Blurred", "role": "CLIENT"}, "hopsAway": 1, "snr": 6.5,
+                "lastHeard": 1700000000, "position": {"latitude": 45.5, "longitude": -122.6, "precisionBits": 13,
+                                                      "raw": object(), "altitude": float("nan")}},
+            3: {"num": 3, "user": {"id": "!00000003", "longName": "No fix"}, "position": {}},
+            4: {"num": 4, "user": {"id": "!00000004", "shortName": "MQ"}, "viaMqtt": True,
+                "position": {"latitudeI": 400000000, "longitudeI": -1000000000, "precisionBits": 32}},
+        }
+        device, sent = meshtastic_device("2.7.26")
+        device.interface.myInfo = SimpleNamespace(my_node_num=1)
+        device.interface.nodesByNum = nodes
+        device.interface.getMyNodeInfo = lambda: nodes[1]
+        data = self.read(self.MESHTASTIC, device)["data"]
+        self.assertEqual(sent, [])
+        self.assertEqual(data["self"], {"name": "Base", "lat": None, "lon": None, "accuracy_m": None})
+        self.assertEqual(data["total"], 3)
+        blurred, mqtt = data["nodes"]
+        self.assertEqual((blurred["id"], blurred["name"], blurred["hops"], blurred["snr"], blurred["accuracy_m"]),
+                         ("!00000002", "Blurred", 1, 6.5, 2918))
+        # The library keeps its protobuf copy in "raw"; Details shows only plain values.
+        self.assertEqual(blurred["details"]["position"],
+                         {"latitude": 45.5, "longitude": -122.6, "precisionBits": 13, "altitude": None})
+        self.assertEqual((mqtt["name"], mqtt["via_mqtt"], mqtt["lat"], mqtt["lon"], mqtt["accuracy_m"]),
+                         ("MQ", True, 40.0, -100.0, None))
+        nodes[1]["position"] = {"latitude": 45.52, "longitude": -122.67}
+        self.assertEqual(self.read(self.MESHTASTIC, device)["data"]["self"],
+                         {"name": "Base", "lat": 45.52, "lon": -122.67, "accuracy_m": None})
+
+    def test_map_choices_are_kept_as_preferences(self):
+        values = {"radio.dashboard.nearbyMap": "true", "radio.dashboard.streetMap": "false",
+                  "radio.dashboard.nearbyMapZoom": "true", "radio.dashboard.streetMap.x": "false"}
+        self.assertEqual(bridge.validated_preferences(values),
+                         {"radio.dashboard.nearbyMap": "true", "radio.dashboard.streetMap": "false"})
+        self.assertEqual(bridge.validated_preferences({"radio.dashboard.nearbyMap": "yes"}), {})
 
 
 if __name__ == "__main__":

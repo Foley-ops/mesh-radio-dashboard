@@ -73,6 +73,8 @@ def main(package):
         assert status == 200 and json.loads(body)["current"] == version, body
         status, body = get("/")
         assert status == 200 and b"@@" not in body, "The page was not filled in."
+        status, body = get("/vendor/leaflet/leaflet.js")
+        assert status == 200 and body == (package / "vendor/leaflet/leaflet.js").read_bytes(), "The map library is missing."
         print(f"Bundle {version} started and answered on {sys.platform}.")
     finally:
         bridge.terminate()
