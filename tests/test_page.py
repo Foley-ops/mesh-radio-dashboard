@@ -268,5 +268,33 @@ class NodeMapPageTest(unittest.TestCase):
         })
 
 
+class RemoteStatusPageTest(unittest.TestCase):
+    def test_every_status_field_has_a_label(self):
+        from meshcore.parsing import parse_status
+        labels = page_code(r"(?ms)^const responseLabels=.*?^const responseDates=")
+        for key in parse_status(bytes(56), pubkey_prefix="00"):
+            with self.subTest(key=key):
+                self.assertRegex(labels, r"(?<![\w])" + key + ":'")
+        summaries = function("renderRadioResponse")
+        self.assertIn("status_response:'Status received from the node.'", summaries)
+        self.assertIn("telemetry_response:'Telemetry received from the node.'", summaries)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_status_times_read_as_durations(self):
+        code = "\n".join([
+            page_code(r"(?ms)^const units=.*?^function responseValue\(.*?^\}"), function("overviewUptime"),
+            """console.log(JSON.stringify({
+              times:[['uptime',273600],['airtime',125],['rx_airtime',59],['uptime',0]]
+                .map(([key,value])=>responseValue(key,value)),
+              battery:responseValue('bat',3900)===responseNumbers.format(3900)+' mV',
+              own:responseValue('uptime_secs',90)
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        # The radio's own statistics keep their seconds.
+        self.assertEqual(json.loads(result.stdout), {"times": ["3d 4h", "2m", "59s", "0s"], "battery": True,
+                                                     "own": "90 s"})
+
+
 if __name__ == "__main__":
     unittest.main()

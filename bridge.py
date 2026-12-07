@@ -78,6 +78,8 @@ REQUEST_TIMEOUT = 65
 # try again.
 CHANNEL_SCAN_TIMEOUT = 240
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
+# Requests answered by another node. The library returns the reply alone, or None when none came.
+REMOTE_REQUESTS = {"req_status_sync": "status_response", "req_telemetry_sync": "telemetry_response"}
 BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings", "get_radio_settings", "get_meshtastic_device_config",
                       "node_map"}
 BLUETOOTH_CHECK_INTERVAL = 2
@@ -1003,6 +1005,12 @@ async def meshcore_settings_sections(commands):
     ]
 
 
+def remote_name(device, contact):
+    """Name another node from the radio's saved contacts, or by the start of its public key."""
+    key = str(contact or "").strip().lower()
+    return (device.contacts.get(key) or {}).get("adv_name") or f"contact {key[:12]}"
+
+
 async def execute_command(key, action, args):
     supported = MESHTASTIC_ACTIONS if key[0] == "meshtastic" else ACTIONS
     if action not in supported and action not in {"overview", "remove_channel"}:
@@ -1018,6 +1026,12 @@ async def execute_command(key, action, args):
         method = getattr(device.commands, name)
         inspect.signature(method).bind(**params)
         result = clean(await method(**params))
+        if name in REMOTE_REQUESTS:
+            if result is None:
+                raise RuntimeError(f"No reply from {remote_name(device, params.get('contact'))}. Check that it is in "
+                                   "range and saved in this radio’s contacts. Repeaters and room servers answer only "
+                                   "radios that have logged in.")
+            return {"event": REMOTE_REQUESTS[name], "data": result if isinstance(result, dict) else {"readings": result}}
         if not isinstance(result, dict):
             # Some readings, such as get_path_hash_mode, return a bare value instead of an event.
             result = {"event": name.removeprefix("get_"), "data": {name.removeprefix("get_"): result}}

@@ -1047,9 +1047,18 @@ Object.assign(responseLabels,{altitudeHae:'Altitude above ellipsoid',airUtilTx:'
   out_path_len:'Outbound path length',publicKey:'Public key',relativeHumidity:'Relative humidity',
   remote_snr:'SNR at the remote node',rssi:'Received signal strength (RSSI)',shortName:'Short name',
   snr:'Received signal-to-noise ratio (SNR)',type:'Node type code',uptimeSeconds:'Uptime',viaMqtt:'Via MQTT'});
+// Fields of a MeshCore node's status reply.
+Object.assign(responseLabels,{pubkey_pre:'Public key prefix',bat:'Battery voltage',tx_queue_len:'Packets waiting to send',
+  nb_recv:'Packets received',nb_sent:'Packets sent',recv_flood:'Flood packets received',recv_direct:'Direct packets received',
+  sent_flood:'Flood packets sent',sent_direct:'Direct packets sent',flood_dups:'Duplicate flood packets',
+  direct_dups:'Duplicate direct packets',full_evts:'Times the send queue was full',recv_errors:'Receive errors',
+  airtime:'Time transmitting',rx_airtime:'Time receiving',uptime:'Uptime'});
+Object.assign(units,{bat:'mV'});
 const responseDates=new Set(['last_advert','last_heard','lastHeard','lastmod','sender_timestamp','time','timestamp']);
 const responsePercent=new Set(['reported_battery_percent','tx_air_utilization','channel_utilization',
   'batteryLevel','channelUtilization','airUtilTx','relativeHumidity']);
+// Times in a MeshCore node's status reply, in seconds.
+const responseDurations=new Set(['uptime','airtime','rx_airtime']);
 const responseNumbers=new Intl.NumberFormat(undefined,{maximumFractionDigits:7});
 function responseDate(value){
   const date=new Date(value*1000);
@@ -1075,6 +1084,7 @@ function responseValue(key,value){
   if(typeof value==='boolean')return value?'Yes':'No';
   if(typeof value==='number'){
     if(responseDates.has(key))return responseDate(value);
+    if(responseDurations.has(key)&&value>=0)return overviewUptime(value);
     if(key==='batteryLevel'&&value===101)return 'External power';
     const unit=responsePercent.has(key)?'%':units[key]?' '+units[key]:'';
     return responseNumbers.format(value)+unit;
@@ -1181,7 +1191,8 @@ function renderRadioResponse(){
       command_ok:'The radio accepted the command.',message_sent:'The radio accepted the message.',
       no_more_messages:'The radio inbox is empty.',channel_info:'Channel details received.',
       channel_message:'Channel message received.',contact_message:'Direct message received.',
-      battery_info:'Battery readings received.',time_update:'Time read from the radio.'
+      battery_info:'Battery readings received.',time_update:'Time read from the radio.',
+      status_response:'Status received from the node.',telemetry_response:'Telemetry received from the node.'
     };
     status.textContent=summaries[event]||(result?'Response received.':'The radio returned no response data.');
   }
