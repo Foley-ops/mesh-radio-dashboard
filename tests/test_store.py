@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -38,6 +39,47 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(saved["hops"], 2)
         self.assertEqual(len(saved["id"]), 32)
         self.assertEqual(self.messages(), [saved])
+
+    def test_meshcore_message_keeps_when_it_was_read(self):
+        # The sender's clock can be wrong, so the time this dashboard read the message is kept as well.
+        result = {"event": "contact_message",
+                  "data": {"pubkey_prefix": "abcdef123456", "text": "hi", "sender_timestamp": 1600000000}}
+        before = int(time.time() * 1000)
+        saved = self.store.record_radio_result(RADIO, "get_msg", {}, result)["saved_message"]
+        after = int(time.time() * 1000)
+        self.assertEqual(saved["time"], 1600000000 * 1000)
+        self.assertLessEqual(before, saved["receivedAt"])
+        self.assertLessEqual(saved["receivedAt"], after)
+        self.assertEqual(self.messages(), [saved])
+        # Meshtastic already gives the time its radio received the message.
+        meshtastic = self.store.record_radio_result("meshtastic:usb:COM4", "get_msg", {}, result)["saved_message"]
+        self.assertEqual(meshtastic["time"], 1600000000 * 1000)
+        self.assertNotIn("receivedAt", meshtastic)
+
+    def test_meshcore_message_keeps_when_the_inbox_was_last_empty(self):
+        # A message read after the radio's inbox was read empty arrived after that, so a sender time long before it
+        # comes from a wrong clock.
+        message = {"event": "contact_message", "data": {"pubkey_prefix": "abcdef123456", "text": "hi"}}
+        empty = {"event": "no_more_messages", "data": {}}
+        first = self.store.record_radio_result(RADIO, "get_msg", {}, message)["saved_message"]
+        self.assertNotIn("waitingSince", first)  # Not known until the inbox was read empty once.
+        revision = self.store.snapshot()["revision"]
+        before = int(time.time() * 1000)
+        self.assertEqual(self.store.record_radio_result(RADIO, "get_msg", {}, empty), empty)
+        after = int(time.time() * 1000)
+        self.assertEqual(self.store.snapshot()["revision"], revision)  # An empty inbox writes nothing.
+        later = self.store.record_radio_result(RADIO, "get_msg", {}, message)["saved_message"]
+        self.assertLessEqual(before, later["waitingSince"])
+        self.assertLessEqual(later["waitingSince"], after)
+        # A room server sends its saved posts when you log in, so a post can be older than that.
+        post = {"event": "contact_message", "data": {**message["data"], "txt_type": 2, "signature": "a1b2c3d4"}}
+        self.assertNotIn("waitingSince", self.store.record_radio_result(RADIO, "get_msg", {}, post)["saved_message"])
+        # Other radios keep their own, and Meshtastic gives the time its radio received the message.
+        self.assertNotIn("waitingSince",
+                         self.store.record_radio_result("meshcore:usb:COM5", "get_msg", {}, message)["saved_message"])
+        tastic = "meshtastic:usb:COM4"
+        self.store.record_radio_result(tastic, "get_msg", {}, empty)
+        self.assertNotIn("waitingSince", self.store.record_radio_result(tastic, "get_msg", {}, message)["saved_message"])
 
     def test_sent_channel_message_is_saved(self):
         response = self.store.record_radio_result(

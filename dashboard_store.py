@@ -27,6 +27,8 @@ class DashboardStore:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        # When each MeshCore radio's inbox was last read empty, in milliseconds. A message read later arrived after it.
+        self.inbox_empty_at = {}
         initial = {"profiles": {}, "preferences": {}, "inboxes": {}, "migrations": []}
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS dashboard (revision INTEGER NOT NULL, value TEXT NOT NULL)")
@@ -107,6 +109,10 @@ class DashboardStore:
     def remove_profile(self, radio):
         """Forget the radio's label. Its messages, channels, library and scope reset stay, so adding it again restores them."""
         return self.update(lambda state: state["profiles"].pop(radio, None))[0]
+
+    def forget_inbox_window(self, radio):
+        """Forget when the radio's inbox was last read empty. A new connection can be another radio on the same port."""
+        self.inbox_empty_at.pop(radio, None)
 
     def set_channel_scope(self, radio, slot, name, scope):
         def edit(state):
@@ -266,12 +272,20 @@ class DashboardStore:
         """Journal a successful radio operation before returning its HTTP response."""
         data = result.get("data") or {}
         event = result.get("event")
+        if action == "get_msg" and event == "no_more_messages" and radio.startswith("meshcore:"):
+            self.inbox_empty_at[radio] = int(time.time() * 1000)
         if action == "get_msg" and event in {"channel_message", "contact_message"}:
             timestamp = data.get("sender_timestamp")
+            now = int(time.time() * 1000)
             record = {
                 "channel": data.get("channel_idx"), "peer": data.get("pubkey_prefix"),
-                "text": data.get("text") or "", "time": timestamp * 1000 if timestamp else int(time.time() * 1000),
-                "hops": data.get("hops"), "directRoute": data.get("directRoute")
+                "text": data.get("text") or "", "time": timestamp * 1000 if timestamp else now,
+                "hops": data.get("hops"), "directRoute": data.get("directRoute"),
+                # It arrived after the radio's inbox was last read empty. A room server sends its saved posts when you
+                # log in, so those can be older.
+                "waitingSince": self.inbox_empty_at.get(radio) if data.get("txt_type") != 2 else None,
+                # The sender's clock can be wrong. Keep when this dashboard read the message.
+                "receivedAt": now if radio.startswith("meshcore:") else None
             }
         elif (action == "send_msg" and event == "message_sent") or (action == "send_chan_msg" and event == "command_ok"):
             destination = args.get("dst")

@@ -2118,6 +2118,63 @@ class InboxTest(unittest.TestCase):
         self.assertIsNot(made[0], made[1])
 
 
+class InboxWindowTest(BluetoothRetryHarness):
+    RADIO = "meshcore:usb:/dev/ttyACM0"
+    KEY = bridge.profile(RADIO)
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(bridge, "dashboard", DashboardStore(Path(self.folder.name) / "dashboard.sqlite3"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_new_connection_forgets_when_the_inbox_was_empty(self):
+        # Another radio can be plugged into the same port, and its inbox can hold older messages.
+        message = Event(EventType.CHANNEL_MSG_RECV, {"channel_idx": 0, "text": "hi"})
+        replies = [Event(EventType.NO_MORE_MSGS, {}), message, message]
+
+        class Commands:
+            async def get_msg(self):
+                return replies.pop(0)
+
+        async def create_serial(address, default_timeout):
+            return SimpleNamespace(is_connected=True, commands=Commands(), set_keep_channel_secrets=lambda keep: None,
+                                   disconnect=mock.AsyncMock())
+
+        with mock.patch.object(bridge.MeshCore, "create_serial", create_serial):
+            self.assertEqual(self.request("get_msg")[1], {"event": "no_more_messages", "data": {}})
+            status, reply = self.request("get_msg")
+            self.assertEqual(status, 200, reply)
+            self.assertIn("waitingSince", reply["saved_message"])  # Same connection: it arrived after the empty read.
+            self.assertEqual(self.request("disconnect")[0], 200)
+            status, reply = self.request("get_msg", resume=True)
+            self.assertEqual(status, 200, reply)
+            self.assertEqual(reply["saved_message"]["text"], "hi")
+            self.assertNotIn("waitingSince", reply["saved_message"])
+
+
+class LegacyInboxTest(unittest.TestCase):
+    def test_a_browser_import_keeps_when_a_message_was_read(self):
+        # Messages saved only in the browser keep the time the dashboard read them from the radio.
+        history = {"messages": [
+            {"text": "a", "time": 1, "receivedAt": 5}, {"text": "b", "time": 2, "receivedAt": 6.5},
+            {"text": "c", "time": 3, "receivedAt": "5"}, {"text": "d", "time": 4, "receivedAt": True},
+            {"text": "e", "time": 5, "receivedAt": 7, "out": True},
+        ]}
+        messages = bridge.legacy_inbox(history)["messages"]
+        self.assertEqual([message["text"] for message in messages], ["a", "b", "c", "d", "e"])
+        self.assertEqual([message.get("receivedAt") for message in messages], [5, 6.5, None, None, None])
+
+    def test_a_browser_import_keeps_when_the_inbox_was_last_empty(self):
+        history = {"messages": [
+            {"text": "a", "time": 1, "waitingSince": 4, "receivedAt": 5}, {"text": "b", "time": 2, "waitingSince": "4"},
+            {"text": "c", "time": 3, "waitingSince": False}, {"text": "d", "time": 4, "waitingSince": 4, "out": True},
+        ]}
+        messages = bridge.legacy_inbox(history)["messages"]
+        self.assertEqual([message["text"] for message in messages], ["a", "b", "c", "d"])
+        self.assertEqual([message.get("waitingSince") for message in messages], [4, None, None, None])
+
+
 class NodeMapTest(unittest.TestCase):
     MESHCORE = ("meshcore", "usb", "COM4")
     MESHTASTIC = ("meshtastic", "usb", "/dev/ttyACM0")

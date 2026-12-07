@@ -170,6 +170,17 @@ Incoming messages show the number of relays in **Messages** and **Operator
 Mode** when the radio supplies a count. Zero hops means no repeater relayed
 the packet. MeshCore can report a direct route without giving its hop count.
 
+MeshCore messages show the sender’s time, unless it can’t be right. A message
+reaches the radio after the dashboard last found the radio’s inbox empty while
+connected to it, and before the dashboard reads it. If the sender’s time is more
+than 5 minutes outside that window, the message shows when it was read, and
+also shows the sender’s clock. Until the dashboard has found the inbox empty on
+the current connection, the window has no start, so only a time before 2000 or
+more than 5 minutes after the read counts as wrong. The same goes for room
+server posts, because a room sends its saved posts when you log in. A sender
+clock that was never set, which MeshCore starts in 2024 or 2026, is caught only
+when the window has a start.
+
 Select an empty slot to add a channel. MeshCore supports hashtag channels
 and named channels with a shared hexadecimal key. For Meshtastic, use the
 channel's existing shared key or generate a key for a new channel and save

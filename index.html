@@ -3350,6 +3350,21 @@ function messageParts(message,history,thread){
     sender:message.out?'You':message.channel===undefined?titleFor(thread,history):channelSender||'Channel message'
   };
 }
+function senderClockWrong(message){
+  // A MeshCore message can wait in the radio before the dashboard reads it (receivedAt). When the dashboard knows
+  // the radio's inbox was empty earlier (waitingSince), the message arrived after that. A sender time outside that
+  // window by more than 5 minutes is wrong, such as a clock that was never set.
+  if(!Number.isFinite(message.receivedAt))return false;
+  const slack=5*60*1000;
+  const earliest=Number.isFinite(message.waitingSince)?message.waitingSince-slack:earliestRadioTime*1000;
+  return !(message.time>=earliest&&message.time<=message.receivedAt+slack);
+}
+const messageTime=message=>senderClockWrong(message)?message.receivedAt:message.time;
+function messageTimeDetails(message){
+  const shown=[new Date(messageTime(message)).toLocaleString()];
+  if(senderClockWrong(message))shown.push('Sender’s clock '+new Date(message.time).toLocaleString());
+  return shown;
+}
 const foldMessageText=text=>text.normalize('NFC').toLowerCase().trim().replace(/\s+/g,' ');
 function mentionMatcher(radios){
   const names=new Set();
@@ -3388,7 +3403,7 @@ function searchSavedMessages(radios,query,filter){
       matches.push({radio:profile.id,label,message,body,sender,conversation,mention,direct});
     }
   }
-  return matches.sort((a,b)=>b.message.time-a.message.time);
+  return matches.sort((a,b)=>messageTime(b.message)-messageTime(a.message));
 }
 function mountMessageSearch(panel,allRadios,openMatch){
   panel.append($('messageSearchContents').content.cloneNode(true));
@@ -3410,7 +3425,7 @@ function mountMessageSearch(panel,allRadios,openMatch){
       const item=document.createElement('li'),button=document.createElement('button');
       const body=document.createElement('span'),meta=document.createElement('small');
       body.textContent=match.body;
-      const details=[match.conversation,match.sender,new Date(match.message.time).toLocaleString()];
+      const details=[match.conversation,match.sender,new Date(messageTime(match.message)).toLocaleString()];
       if(allRadios)details.unshift(match.label);
       if(match.mention)details.push('Mention');
       if(match.direct)details.push('Direct message');
@@ -3640,7 +3655,7 @@ function messageBubble(message,history,onReply,includeConversation=false){
   const thread=groupFor(message,history);
   const {body,sender,channelSender:name}=messageParts(message,history,thread);
   bubble.textContent=body;
-  const details=[sender,new Date(message.time).toLocaleString()];
+  const details=[sender,...messageTimeDetails(message)];
   if(includeConversation)details.unshift(titleFor(thread,history));
   if(message.out)details.push('Accepted by radio');
   else if(Number.isInteger(message.hops))details.push(message.hops+(message.hops===1?' hop':' hops'));
@@ -3922,7 +3937,7 @@ function renderChat(){
   }
   $('chatTitle').textContent=active?titleFor(active):'Select a conversation';
   chatScope.sync(activeRadio,active,inbox);
-  const messages=inbox.messages.filter(message=>groupFor(message)===active).sort((a,b)=>a.time-b.time);
+  const messages=inbox.messages.filter(message=>groupFor(message)===active).sort((a,b)=>messageTime(a)-messageTime(b));
   if(!messages.length){
     const hint=document.createElement('p');hint.className='muted';
     hint.textContent=active?'No messages saved for this conversation.':'Import your radio channels and inbox to get started.';
@@ -4055,9 +4070,11 @@ async function receiveInbox(quiet=false,id=activeRadio){
       }
       const p=result.data||{};
       const destination=inboxFor(id);
+      const now=Date.now();
       const message=result.saved_message??{
         channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',
-        time:p.sender_timestamp?p.sender_timestamp*1000:Date.now(),hops:p.hops,directRoute:p.directRoute
+        time:p.sender_timestamp?p.sender_timestamp*1000:now,hops:p.hops,directRoute:p.directRoute,
+        receivedAt:id.startsWith('meshcore:')?now:undefined
       };
       if(!result.saved_message)message.localOnly=true;
       if(message.id&&destination.messages.some(saved=>saved.id===message.id))continue;
@@ -4530,7 +4547,7 @@ function updateOperatorHistory(id){
   }
   const conversation=pane.conversation.value;
   const matches=history.messages.filter(message=>!conversation||groupFor(message,history)===conversation)
-    .sort((a,b)=>a.time-b.time);
+    .sort((a,b)=>messageTime(a)-messageTime(b));
   const targetIndex=pane.searchTarget?matches.findIndex(message=>sameMessage(message,pane.searchTarget)):-1;
   const end=targetIndex<0?matches.length:Math.min(matches.length,targetIndex+1+Math.floor(operatorPageSize/2));
   const start=Math.max(0,end-pane.limit);

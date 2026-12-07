@@ -353,5 +353,55 @@ class RemoveRadioPageTest(unittest.TestCase):
         self.assertIn("operatorPanels.delete(id);", function("renderOperatorMode"))
 
 
+class MessageTimePageTest(unittest.TestCase):
+    # A MeshCore message's time is the sender's clock, which can be wrong. receivedAt is when the dashboard read it,
+    # which can be long after it arrived if it waited in the radio.
+    def helpers(self):
+        return [page_code(r"(?m)^const earliestRadioTime=.*$"), function("senderClockWrong"),
+                page_code(r"(?m)^const messageTime=.*$"), function("messageTimeDetails")]
+
+    def test_messages_show_and_sort_by_one_time(self):
+        rest = PAGE
+        for helper in self.helpers():
+            rest = rest.replace(helper, "")
+        self.assertNotRegex(rest, r"(?:message|\b[ab])\.time\b")
+        self.assertIn("const details=[sender,...messageTimeDetails(message)];", function("messageBubble"))
+        self.assertIn("receivedAt:id.startsWith('meshcore:')?now:undefined", function("receiveInbox"))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_the_read_time_replaces_only_a_sender_time_that_cannot_be_right(self):
+        code = "\n".join([*self.helpers(), """
+            const read=1700000000000,minute=60*1000,day=24*60*minute,ahead={time:read+5*minute+1,receivedAt:read};
+            const december=Date.UTC(2026,11,6);
+            const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+            // A question that waited in the radio, our reply sent before it was read, and a post from a clock that is
+            // an hour ahead.
+            const question={text:'question',time:read,receivedAt:read+10*minute};
+            const reply={text:'reply',out:true,time:read+5*minute};
+            const future={text:'future',time:read+60*minute,receivedAt:read+6*minute};
+            console.log(JSON.stringify({
+              order:[future,reply,question].sort((a,b)=>messageTime(a)-messageTime(b)).map(message=>message.text),
+              times:[question,reply,future].map(messageTime).map(time=>(time-read)/minute),
+              waited:messageTimeDetails({time:read-60*minute,receivedAt:read}).length,
+              edge:messageTimeDetails({time:read+5*minute,receivedAt:read}).length,
+              ahead:same(messageTimeDetails(ahead),
+                [new Date(read).toLocaleString(),'Sender’s clock '+new Date(ahead.time).toLocaleString()]),
+              unset:[messageTime({time:5000,receivedAt:read}),messageTimeDetails({time:5000,receivedAt:read}).length],
+              missing:messageTime({receivedAt:read}),
+              // MeshCore radios whose clock was never set count from 15 May 2024 (nRF52) or 1 March 2026 (ESP32).
+              // With the inbox seen empty an hour before the read, those times can't be right.
+              neverSet:[1715770351000,1772323200000].map(time=>messageTime({time,receivedAt:december,waitingSince:december-60*minute})),
+              window:[-5*minute,-5*minute-1].map(offset=>messageTimeDetails({time:read+offset,receivedAt:read+60*minute,waitingSince:read}).length),
+              unknownStart:messageTime({time:read-400*day,receivedAt:read}),
+              meshtastic:same(messageTimeDetails({time:read}),[new Date(read).toLocaleString()])
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            "order": ["question", "reply", "future"], "times": [0, 5, 6], "waited": 1, "edge": 1, "ahead": True,
+            "unset": [1700000000000, 2], "missing": 1700000000000, "meshtastic": True,
+            "neverSet": [1796515200000, 1796515200000], "window": [1, 2], "unknownStart": 1665440000000})
+
+
 if __name__ == "__main__":
     unittest.main()

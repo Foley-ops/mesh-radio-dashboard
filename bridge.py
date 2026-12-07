@@ -321,6 +321,9 @@ async def open_radio(key):
         raise RuntimeError(f"The radio did not connect. Check its firmware and {where}.")
     if protocol == "meshcore":
         radio.set_keep_channel_secrets(False)
+        if dashboard is not None:
+            # This can be another radio on the same port, whose inbox can hold older messages.
+            dashboard.forget_inbox_window(":".join(key))
     radios[key] = radio
     if transport == "ble":
         bluetooth_targets.setdefault(endpoint, BluetoothTarget(key))
@@ -1280,6 +1283,9 @@ def legacy_inbox(history):
                 message["hops"] = hops
             elif item.get("directRoute") is True:
                 message["directRoute"] = True
+            for name in ("receivedAt", "waitingSince"):
+                if type(item.get(name)) in (int, float):
+                    message[name] = item[name]
         archive = item.get("removedChannel")
         if isinstance(archive, dict) and all(isinstance(archive.get(key), str) for key in ("id", "name")):
             message["removedChannel"] = {key: archive[key] for key in ("id", "name")}
