@@ -4730,7 +4730,7 @@ async function selectRadio(id){
     for(const group of ['Overview','Messages','Channels','Nearby nodes',...new Set(commands.map(c=>c.group))]){
       const b=document.createElement('button');b.textContent=group;b.onclick=()=>tab(group);$('tabs').append(b);
     }
-    tab(['Operator Mode','Nearby nodes','Channels','Settings'].includes(selected)?selected:'Overview');
+    tab(selected==='Operator Mode'||[...$('tabs').children].some(button=>button.textContent===selected)?selected:'Overview');
     await status();
   }catch(e){$('notice').textContent=e.message;}
   finally{

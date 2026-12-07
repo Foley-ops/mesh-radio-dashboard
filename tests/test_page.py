@@ -62,6 +62,14 @@ class PageTest(unittest.TestCase):
         self.assertIn(choose, editor.group())
         self.assertIn("{action,args,confirm:writing,background}", editor.group())
 
+    def test_switching_radios_keeps_the_open_tab(self):
+        # The tab bar is rebuilt from the new radio's catalog, then the open tab stays if that bar still has it.
+        # It uses the same check as leaving Operator Mode, instead of a fixed list of four tabs.
+        switch = function("selectRadio")
+        self.assertNotIn("['Operator Mode','Nearby nodes','Channels','Settings']", switch)
+        self.assertIn("tab(selected==='Operator Mode'||[...$('tabs').children].some(button=>button.textContent===selected)"
+                      "?selected:'Overview');", switch)
+
 
 def page_code(pattern):
     found = re.search(pattern, PAGE)
