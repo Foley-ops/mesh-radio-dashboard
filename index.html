@@ -508,6 +508,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     <div class="radio-picker-row">
       <select id="radioPicker" disabled><option>No radios saved</option></select>
       <button id="addRadio" type="button" aria-expanded="false" aria-controls="radioFormPanel">Add radio</button>
+      <button id="removeRadio" type="button" disabled>Remove radio</button>
     </div>
   </div>
 <div class="row radio-tools" id="radioTools" hidden>
@@ -2204,8 +2205,14 @@ function disconnectUnavailable(id){
     ||meshtasticDeviceRequests.has(radioEndpoint(id))
     ||(id===activeRadio&&(channelActionsLocked()||loraWorking));
 }
+function removeUnavailable(id){
+  return !id||busy||chatBusy||Boolean(pendingChannelChange)||disconnectingRadios.has(id)||operatorIsWorking(id)
+    ||libraryBusyFor(id)||loraWorking||meshtasticDeviceRequests.has(radioEndpoint(id))
+    ||editableSettingsRequests.has(radioEndpoint(id));
+}
 function updateDisconnectButton(){
   $('disconnect').disabled=disconnectUnavailable(activeRadio);
+  $('removeRadio').disabled=removeUnavailable(activeRadio);
 }
 async function disconnectRadio(id){
   if(disconnectUnavailable(id))return;
@@ -2230,6 +2237,44 @@ async function disconnectRadio(id){
     updateRadioTools();
     status(id).catch(()=>{});
   }
+}
+async function removeRadio(id){
+  if(removeUnavailable(id))return;
+  const name=radioName(id);
+  if(!window.confirm('Remove '+radioOptionText(id)+' from the dashboard?\n\nIf it is connected, the dashboard disconnects it. '+
+    'Its saved messages and channels stay on this computer and come back if you add it again.'))return;
+  busy=true;
+  disconnectingRadios.add(id);
+  for(const control of ['refresh','radioPicker','switchRadio','removeRadio'])$(control).disabled=true;
+  updateRadioTools();
+  $('notice').className='muted';
+  $('notice').textContent='Removing '+name+'…';
+  let removed=false;
+  try{
+    await api('/api/dashboard-state',{op:'remove_profile',id});
+    removed=true;
+  }catch(error){
+    $('notice').className='error';
+    $('notice').textContent='Could not remove '+name+'. '+error.message;
+  }finally{
+    busy=false;
+    disconnectingRadios.delete(id);
+    for(const control of ['refresh','radioPicker','switchRadio'])$(control).disabled=false;
+    updateRadioTools();
+  }
+  if(!removed)return;
+  radioConnections.delete(id);
+  overviewByRadio.delete(id);
+  profiles=profiles.filter(profile=>profile.id!==id);
+  localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
+  if(!profiles.length){
+    location.reload();
+    return;
+  }
+  populateRadios();
+  await selectRadio(profiles[0].id);
+  $('notice').className='muted';
+  $('notice').textContent=name+' was removed. Its saved messages stay on this computer.';
 }
 function pauseBackgroundRadioReads(){
   return Boolean(pendingChannelChange)||Boolean(libraryTaskRadio)||loraWorking||(selected==='Messages'&&$('channelAdd').open);
@@ -2326,6 +2371,7 @@ $('refresh').onclick=()=>{
   perform('overview');
 };
 $('disconnect').onclick=()=>disconnectRadio(activeRadio);
+$('removeRadio').onclick=()=>removeRadio(activeRadio);
 $('viewAllRadios').onclick=()=>{
   overviewAll=!overviewAll;
   saveSharedPreference(overviewAllPreference,String(overviewAll));
@@ -2806,6 +2852,7 @@ function updateEditableSettings(){
     editableSection.replaceChildren();
     $('editableSettingsDescription').textContent='';
   }
+  updateDisconnectButton();  // Remove radio waits for the editor's requests.
   if(!visible)return;
   const state=editableSettingsState,pending=editableSettingsRequests.get(radioEndpoint(radio));
   const paused=radioPaused(radio),reconnecting=reconnectingRadios.has(radio);
@@ -4657,6 +4704,11 @@ function createOperatorPanel(profile){
 }
 function renderOperatorMode(){
   const panels=$('operatorPanels');
+  for(const [id,pane] of operatorPanels){
+    if(profiles.some(profile=>profile.id===id))continue;
+    pane.card.remove();
+    operatorPanels.delete(id);
+  }
   for(const profile of profiles){
     if(!operatorPanels.has(profile.id)){
       const pane=createOperatorPanel(profile);
@@ -4827,7 +4879,7 @@ function legacyDashboardState(client){
 }
 function applyDashboardState(state,initial=false){
   const nextProfiles=Object.entries(state.profiles).map(([id,label])=>({id,label}));
-  const profilesChanged=nextProfiles.length&&JSON.stringify(profiles)!==JSON.stringify(nextProfiles);
+  const profilesChanged=JSON.stringify(profiles)!==JSON.stringify(nextProfiles);
   if(profilesChanged){
     profiles=nextProfiles;
     localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
@@ -4857,8 +4909,12 @@ function applyDashboardState(state,initial=false){
     return;
   }
   if(profilesChanged){
+    if(!profiles.length){
+      location.reload();
+      return;
+    }
     populateRadios();
-    if(!activeRadio&&profiles.length){
+    if(!profiles.some(profile=>profile.id===activeRadio)){
       selectRadio(profiles[0].id);
       return;
     }

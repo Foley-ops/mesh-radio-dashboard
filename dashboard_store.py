@@ -67,9 +67,11 @@ class DashboardStore:
         return revision, result
 
     def migrate(self, client, profiles, preferences, inboxes):
+        """Import one browser's saved data once. Returns the radios it added."""
         def merge(state):
             if client in state["migrations"]:
-                return
+                return []
+            added = [radio for radio in profiles if radio not in state["profiles"]]
             for radio, label in profiles.items():
                 state["profiles"].setdefault(radio, label)
             for key, value in preferences.items():
@@ -93,13 +95,18 @@ class DashboardStore:
                     record = {**entry, "id": uuid4().hex}
                     target["messages"].append(record)
             state["migrations"].append(client)
-        return self.update(merge)[0]
+            return added
+        return self.update(merge)[1]
 
     def set_preferences(self, updates):
         return self.update(lambda state: state["preferences"].update(updates))[0]
 
     def set_profile(self, radio, label):
         return self.update(lambda state: state["profiles"].update({radio: label}))[0]
+
+    def remove_profile(self, radio):
+        """Forget the radio's label. Its messages, channels, library and scope reset stay, so adding it again restores them."""
+        return self.update(lambda state: state["profiles"].pop(radio, None))[0]
 
     def set_channel_scope(self, radio, slot, name, scope):
         def edit(state):

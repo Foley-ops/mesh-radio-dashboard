@@ -264,6 +264,10 @@ returns. Use **Disconnect** to pause retries before opening a different
 Bluetooth client, and **Connect and refresh** (**Connect** in Operator Mode)
 to resume.
 
+Choose **Remove radio** to take the selected radio off the dashboard. It
+disconnects first. Its saved messages and channels stay, and come back if you
+add the same radio again.
+
 ## Map of nearby nodes
 
 Select a radio, open **Nearby nodes**, and choose **Map**. The map shows

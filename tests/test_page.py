@@ -328,5 +328,30 @@ class ExternalPowerPageTest(unittest.TestCase):
         })
 
 
+class RemoveRadioPageTest(unittest.TestCase):
+    def test_the_toolbar_offers_remove_radio(self):
+        self.assertIn('<button id="removeRadio" type="button" disabled>Remove radio</button>', PAGE)
+        self.assertIn("$('removeRadio').onclick=()=>removeRadio(activeRadio);", PAGE)
+        self.assertIn("$('removeRadio').disabled=removeUnavailable(activeRadio);", function("updateDisconnectButton"))
+
+    def test_a_radio_cannot_be_removed_while_the_settings_editor_uses_it(self):
+        self.assertIn("||editableSettingsRequests.has(radioEndpoint(id));", function("removeUnavailable"))
+        # The editor's requests start and end in updateEditableSettings, on any tab, so it refreshes the button there.
+        update = function("updateEditableSettings")
+        self.assertLess(update.index("updateDisconnectButton();"), update.index("if(!visible)return;"))
+
+    def test_removing_a_radio_asks_first(self):
+        remove = function("removeRadio")
+        self.assertIn("window.confirm(", remove)
+        self.assertLess(remove.index("window.confirm("), remove.index("op:'remove_profile'"))
+
+    def test_other_browsers_follow_a_removal(self):
+        # A server with no radios left empties the list, and a removed active radio gives way to another.
+        apply = function("applyDashboardState")
+        self.assertNotIn("nextProfiles.length&&", apply)
+        self.assertIn("if(!profiles.some(profile=>profile.id===activeRadio)){", apply)
+        self.assertIn("operatorPanels.delete(id);", function("renderOperatorMode"))
+
+
 if __name__ == "__main__":
     unittest.main()

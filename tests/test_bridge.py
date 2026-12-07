@@ -1213,7 +1213,8 @@ class BluetoothRetryHarness(unittest.TestCase):
 
     def clear(self):
         for state in (bridge.radios, bridge.locks, bridge.connecting, bridge.unwanted, bridge.disconnecting,
-                      bridge.bluetooth_targets, bridge.paused_bluetooth, bridge.meshtastic_inboxes):
+                      bridge.bluetooth_targets, bridge.paused_bluetooth, bridge.meshtastic_inboxes,
+                      bridge.removed_profiles, bridge.removing):
             state.clear()
 
     def stop(self, runner):
@@ -1557,6 +1558,431 @@ class RetryTest(BluetoothRetryHarness):
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(bridge.bluetooth_targets[self.KEY[1:]].key, bridge.profile(other))
         self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+
+
+class RemoveProfileTest(BluetoothRetryHarness):
+    RADIO = "meshtastic:usb:/dev/ttyACM0"
+    KEY = bridge.profile(RADIO)
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(bridge, "dashboard", DashboardStore(Path(self.folder.name) / "dashboard.sqlite3"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def update(self, **request):
+        replies = []
+        handler = bridge.Handler.__new__(bridge.Handler)
+        handler.path = "/api/dashboard-state"
+        handler.reply = lambda data, status=200: replies.append((status, data))
+        handler.apply_request(request)
+        return replies[0]
+
+    def test_removing_a_connected_radio_disconnects_it_and_stops_automatic_reads(self):
+        status, saved = self.update(op="profile", id=self.RADIO, label="Desk")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request()[0], 200)
+        status, removed = self.update(op="remove_profile", id=self.RADIO)
+        self.assertEqual(status, 200, removed)
+        self.assertGreater(removed["dashboard_revision"], saved["dashboard_revision"])
+        self.assertTrue(self.opened[0].closed)
+        self.assertNotIn(self.KEY, bridge.radios)
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {})
+        # A browser that hasn't synced yet keeps reading in the background. It must not open the port again.
+        self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)  # Added again
+        self.assertEqual(self.request("overview", background=True)[0], 200)
+        self.assertEqual(len(self.started), 2)
+
+    def test_requests_for_a_removed_radio_are_refused_until_it_is_added_again(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 200)
+        # A page that hasn't caught up with the removal still sends a request. It must not open the port again.
+        for action in ("get_bat", "overview", "scan_nodes"):
+            status, reply = self.request(action)
+            self.assertEqual(status, 400)
+            self.assertIn("removed from the dashboard", reply["error"])
+        self.assertEqual(self.request("overview", resume=True)[0], 400)
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.request("disconnect")[0], 200)  # Disconnect is always allowed.
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_request_waiting_for_the_radio_when_it_is_removed_does_not_open_it(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+
+        async def removed_while_waiting(action):
+            lock = bridge.locks.setdefault(self.KEY[1:], asyncio.Lock())
+            async with lock:
+                ahead = asyncio.create_task(bridge.execute(self.KEY, action, {}))
+                await asyncio.sleep(0.05)  # The request is now waiting for the lock.
+                bridge.removed_profiles.add(self.KEY)
+            return (await asyncio.gather(ahead, return_exceptions=True))[0]
+
+        # A node scan takes the radio's lock by itself, so it is checked too.
+        for action in ("get_bat", "scan_nodes"):
+            bridge.removed_profiles.discard(self.KEY)
+            with self.subTest(action):
+                error = asyncio.run_coroutine_threadsafe(removed_while_waiting(action), self.loop).result(5)
+                self.assertIsInstance(error, RuntimeError)
+                self.assertEqual(str(error), bridge.REMOVED_RADIO)
+                self.assertEqual(self.started, [])
+
+    def test_a_removed_radio_is_refused_at_once_while_another_request_holds_it(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 200)
+        free = threading.Event()
+
+        async def long_request():
+            async with bridge.locks.setdefault(self.KEY[1:], asyncio.Lock()):
+                while not free.is_set():
+                    await asyncio.sleep(0.01)
+
+        holding = asyncio.run_coroutine_threadsafe(long_request(), self.loop)
+        self.addCleanup(lambda: (free.set(), holding.result(2)))
+        start = time.monotonic()
+        status, reply = self.request()
+        self.assertEqual((status, reply.get("error")), (400, bridge.REMOVED_RADIO))
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_an_import_while_a_removal_waits_for_the_radio_does_not_undo_it(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        free, held = threading.Event(), threading.Event()
+
+        async def long_request():  # Such as a channel library scan, which holds the radio.
+            async with bridge.locks.setdefault(self.KEY[1:], asyncio.Lock()):
+                held.set()
+                while not free.is_set():
+                    await asyncio.sleep(0.01)
+
+        holding = asyncio.run_coroutine_threadsafe(long_request(), self.loop)
+        self.assertTrue(held.wait(2))
+        removal = []
+        remover = threading.Thread(target=lambda: removal.append(self.update(op="remove_profile", id=self.RADIO)))
+        remover.start()
+        self.wait_until(lambda: self.KEY in bridge.removed_profiles)
+        # Browsers opening the dashboard for the first time import what they had saved, with or without this radio.
+        for client, listed in (("1" * 32, []), ("2" * 32, [{"id": self.RADIO, "label": "Desk"}])):
+            self.assertEqual(self.update(op="import", client=client, profiles=listed)[0], 200)
+        free.set()
+        holding.result(2)
+        remover.join(10)
+        self.assertEqual(removal[0][0], 200, removal)
+        self.assertNotIn(self.RADIO, bridge.dashboard.snapshot()["profiles"])
+        self.assertEqual(self.request()[0], 400)
+        self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+        self.assertEqual(len(self.started), 1)
+
+    def test_an_import_that_brings_a_removed_radio_back_makes_it_usable(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 200)
+        status, snapshot = self.update(op="import", client="0" * 32, profiles=[{"id": self.RADIO, "label": "Desk"}])
+        self.assertEqual(status, 200, snapshot)
+        self.assertIn(self.RADIO, snapshot["profiles"])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.request("overview", background=True)[0], 200)
+
+    def test_a_removed_bluetooth_radio_works_at_once_when_added_again(self):
+        radio, other = "meshtastic:ble:A59352A5-5136-A15A-2293-D8FD6529DB2F", "meshcore:ble:A59352A5-5136-A15A-2293-D8FD6529DB2F"
+        key = bridge.profile(radio)
+        self.assertEqual(self.update(op="profile", id=radio, label="Desk")[0], 200)
+        self.assertEqual(self.request(radio=radio)[0], 200)
+        self.assertEqual(self.update(op="remove_profile", id=radio)[0], 200)
+        self.assertTrue(self.opened[0].closed)
+        # Removing isn't Disconnect: the address isn't paused for this radio or the other firmware's profile.
+        self.assertEqual(bridge.paused_bluetooth, set())
+        self.assertFalse(bridge.radio_status(bridge.profile(other))["manual_disconnect"])
+        self.assertEqual(self.request("overview", radio=radio, background=True), (200, {"skipped": True}))
+        self.assertEqual(self.update(op="profile", id=radio, label="Desk")[0], 200)
+        self.assertFalse(bridge.radio_status(key)["manual_disconnect"])
+        self.assertEqual(self.request("overview", radio=radio, background=True)[0], 200)
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_bluetooth_radio_paused_by_disconnect_stays_paused_after_removal(self):
+        radio = "meshtastic:ble:A59352A5-5136-A15A-2293-D8FD6529DB2F"
+        endpoint = bridge.profile(radio)[1:]
+        self.assertEqual(self.update(op="profile", id=radio, label="Desk")[0], 200)
+        self.assertEqual(self.request(radio=radio)[0], 200)
+        free, held = threading.Event(), threading.Event()
+
+        async def long_request():
+            async with bridge.locks.setdefault(endpoint, asyncio.Lock()):
+                held.set()
+                while not free.is_set():
+                    await asyncio.sleep(0.01)
+
+        holding = asyncio.run_coroutine_threadsafe(long_request(), self.loop)
+        self.assertTrue(held.wait(2))
+        # Disconnect pauses the address at once, and the radio closes when the long request ends. The radio is
+        # removed before that.
+        steps = [threading.Thread(target=self.request, args=("disconnect",), kwargs={"radio": radio}),
+                 threading.Thread(target=self.update, kwargs={"op": "remove_profile", "id": radio})]
+        steps[0].start()
+        self.wait_until(lambda: endpoint in bridge.paused_bluetooth)
+        steps[1].start()
+        self.wait_until(lambda: bridge.profile(radio) in bridge.removed_profiles)
+        free.set()
+        holding.result(2)
+        for step in steps:
+            step.join(10)
+        self.assertTrue(self.opened[0].closed)
+        self.assertIn(endpoint, bridge.paused_bluetooth)  # Disconnect still holds it until Connect, as before.
+        self.assertEqual(self.update(op="profile", id=radio, label="Desk")[0], 200)
+        self.assertTrue(bridge.radio_status(bridge.profile(radio))["manual_disconnect"])
+
+    def test_adding_a_radio_again_while_it_is_being_removed_keeps_it(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        free, held = threading.Event(), threading.Event()
+
+        async def long_request():
+            async with bridge.locks.setdefault(self.KEY[1:], asyncio.Lock()):
+                held.set()
+                while not free.is_set():
+                    await asyncio.sleep(0.01)
+
+        holding = asyncio.run_coroutine_threadsafe(long_request(), self.loop)
+        self.assertTrue(held.wait(2))
+        removal = []
+        remover = threading.Thread(target=lambda: removal.append(self.update(op="remove_profile", id=self.RADIO)))
+        remover.start()
+        self.wait_until(lambda: self.KEY in bridge.removed_profiles)
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk again")[0], 200)  # Another browser
+        free.set()
+        holding.result(2)
+        remover.join(10)
+        status, reply = removal[0]
+        self.assertEqual(status, 400)
+        self.assertIn("added again", reply["error"])
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {self.RADIO: "Desk again"})
+        self.assertEqual((bridge.removed_profiles, bridge.removing), (set(), {}))
+        self.assertEqual(self.request()[0], 200)
+
+    def test_removing_one_firmware_leaves_the_other_connected(self):
+        self.assertEqual(self.request()[0], 200)
+        status, reply = self.update(op="remove_profile", id="meshcore:usb:/dev/ttyACM0")
+        self.assertEqual(status, 200, reply)
+        self.assertFalse(self.opened[0].closed)
+        self.assertIs(bridge.radios[self.KEY], self.opened[0])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(len(self.started), 1)
+
+    def hold_radio(self, endpoint):
+        """Hold the radio with a long request, such as a channel scan. Set the returned event to end it."""
+        free, held = threading.Event(), threading.Event()
+
+        async def long_request():
+            async with bridge.locks.setdefault(endpoint, asyncio.Lock()):
+                held.set()
+                while not free.is_set():
+                    await asyncio.sleep(0.01)
+
+        holding = asyncio.run_coroutine_threadsafe(long_request(), self.loop)
+        self.assertTrue(held.wait(2))
+        self.addCleanup(lambda: (free.set(), holding.result(2)))
+        return free
+
+    def test_a_disconnect_pressed_while_a_removal_waits_keeps_its_pause(self):
+        address = "A59352A5-5136-A15A-2293-D8FD6529DB2F"
+        removed, other = "meshcore:ble:" + address, "meshtastic:ble:" + address
+        key, endpoint = bridge.profile(removed), bridge.profile(removed)[1:]
+        for radio in (removed, other):
+            self.assertEqual(self.update(op="profile", id=radio, label=radio[:4])[0], 200)
+        device = SimpleNamespace(is_connected=True, disconnect=mock.AsyncMock())
+
+        async def connected():
+            bridge.radios[key] = device
+            bridge.bluetooth_targets[endpoint] = bridge.BluetoothTarget(key)
+
+        asyncio.run_coroutine_threadsafe(connected(), self.loop).result(2)
+        free = self.hold_radio(endpoint)
+        remover = threading.Thread(target=self.update, kwargs={"op": "remove_profile", "id": removed})
+        remover.start()
+        self.wait_until(lambda: bridge.pending_closes)  # The removal waits for its turn to close the radio.
+        self.assertNotIn(endpoint, bridge.bluetooth_targets)  # It stopped reconnecting at once,
+        self.assertNotIn(endpoint, bridge.paused_bluetooth)  # and pauses nothing.
+        # Another browser presses Disconnect on the other firmware's profile meanwhile.
+        replies = []
+        disconnector = threading.Thread(target=lambda: replies.append(self.request("disconnect", radio=other)))
+        disconnector.start()
+        self.wait_until(lambda: endpoint in bridge.paused_bluetooth)
+        free.set()
+        for step in (remover, disconnector):
+            step.join(10)
+        self.assertEqual(replies, [(200, {"connected": False})])
+        device.disconnect.assert_awaited()
+        self.assertNotIn(key, bridge.radios)
+        self.assertTrue(bridge.radio_status(bridge.profile(other))["manual_disconnect"])  # Until Connect
+        self.assertEqual(self.request("overview", radio=other, background=True), (200, {"skipped": True}))
+        self.assertEqual(self.started, [])
+
+    def test_removing_one_firmware_keeps_the_other_firmwares_connection_made_meanwhile(self):
+        other = "meshcore:usb:/dev/ttyACM0"
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.update(op="profile", id=other, label="Core")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        core = SimpleNamespace(is_connected=True, disconnect=mock.AsyncMock(), set_keep_channel_secrets=lambda keep: None,
+                               commands=SimpleNamespace(get_bat=mock.AsyncMock(return_value={"level": 3900})))
+
+        async def create_serial(address, default_timeout):
+            return core
+
+        free = self.hold_radio(self.KEY[1:])
+        replies = []
+        with mock.patch.object(bridge.MeshCore, "create_serial", create_serial):
+            # A request for the other firmware's profile waits for the port, then the Meshtastic profile is removed.
+            asker = threading.Thread(target=lambda: replies.append(self.request("get_bat", radio=other)))
+            asker.start()
+            time.sleep(0.1)
+            remover = threading.Thread(target=self.update, kwargs={"op": "remove_profile", "id": self.RADIO})
+            remover.start()
+            self.wait_until(lambda: bridge.pending_closes)
+            free.set()
+            asker.join(10)
+            remover.join(10)
+        self.assertEqual(replies, [(200, {"level": 3900})])
+        self.assertTrue(self.opened[0].closed)  # The MeshCore connection took the port over.
+        self.assertIs(bridge.radios.get(bridge.profile(other)), core)  # The removal closed only its own radio.
+        core.disconnect.assert_not_awaited()
+
+    def test_a_radio_removed_while_it_connects_is_closed_when_it_connects(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.release.clear()
+        bridge.REQUEST_TIMEOUT = 0.3
+        self.assertEqual(self.request()[0], 504)  # The radio is still connecting.
+        bridge.REQUEST_TIMEOUT = 5
+        self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 200)
+        self.release.set()
+        self.wait_until(lambda: not bridge.connecting)
+        self.assertTrue(self.opened[0].closed)
+        self.assertNotIn(self.KEY, bridge.radios)
+
+    def test_a_removal_that_fails_leaves_the_radio_usable(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        with mock.patch.object(bridge.dashboard, "remove_profile", side_effect=OSError("disk full")):
+            self.assertEqual(self.update(op="remove_profile", id=self.RADIO), (400, {"error": "disk full"}))
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {self.RADIO: "Desk"})
+        self.assertEqual((bridge.removed_profiles, bridge.removing), (set(), {}))
+        self.assertEqual(self.request()[0], 200)
+
+    def test_when_one_of_two_removals_fails_the_radio_stays_removed(self):
+        for failing in (1, 2):
+            with self.subTest(failing=failing):
+                self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+                self.assertEqual(self.request()[0], 200)
+                save = bridge.dashboard.remove_profile
+                calls = []
+
+                def remove_profile(radio):
+                    calls.append(radio)
+                    if len(calls) == failing:
+                        raise OSError("database is locked")
+                    return save(radio)
+
+                free = self.hold_radio(self.KEY[1:])
+                replies = []
+                with mock.patch.object(bridge.dashboard, "remove_profile", remove_profile):
+                    removers = [threading.Thread(target=lambda: replies.append(
+                        self.update(op="remove_profile", id=self.RADIO))) for _ in range(2)]
+                    for remover in removers:
+                        remover.start()
+                    self.wait_until(lambda: len(bridge.pending_closes) == 2)
+                    free.set()
+                    for remover in removers:
+                        remover.join(10)
+                self.assertCountEqual(replies, [(400, {"error": "database is locked"}), (200, mock.ANY)])
+                self.assertEqual(bridge.dashboard.snapshot()["profiles"], {})
+                # The other removal took effect, so nothing opens the radio until it is added again.
+                self.assertIn(self.KEY, bridge.removed_profiles)
+                self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+
+    def test_when_both_removals_fail_the_radio_can_be_used_again(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        free = self.hold_radio(self.KEY[1:])
+        replies = []
+        with mock.patch.object(bridge.dashboard, "remove_profile", side_effect=OSError("database is locked")):
+            removers = [threading.Thread(target=lambda: replies.append(self.update(op="remove_profile", id=self.RADIO)))
+                        for _ in range(2)]
+            for remover in removers:
+                remover.start()
+            self.wait_until(lambda: len(bridge.pending_closes) == 2)
+            free.set()
+            for remover in removers:
+                remover.join(10)
+        self.assertEqual(replies, [(400, {"error": "database is locked"})] * 2)
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {self.RADIO: "Desk"})
+        self.assertEqual((bridge.removed_profiles, bridge.removing), (set(), {}))
+        self.assertEqual(self.request()[0], 200)
+
+    def test_a_removed_radio_stays_removed_when_removing_it_again_fails(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 200)
+        # A page that hasn't caught up removes it again, and saving fails this time.
+        with mock.patch.object(bridge.dashboard, "remove_profile", side_effect=OSError("database is locked")):
+            self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 400)
+        self.assertIn(self.KEY, bridge.removed_profiles)
+        self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+
+    def test_a_removal_overtaken_by_adding_the_radio_again_leaves_the_next_removal_alone(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        free = self.hold_radio(self.KEY[1:])
+        replies = {}
+
+        def remove(name):
+            replies[name] = self.update(op="remove_profile", id=self.RADIO)
+
+        first = threading.Thread(target=remove, args=("first",))
+        first.start()
+        self.wait_until(lambda: len(bridge.pending_closes) == 1)
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)  # Another browser
+        second = threading.Thread(target=remove, args=("second",))  # And another removes it again.
+        second.start()
+        self.wait_until(lambda: len(bridge.pending_closes) == 2)
+        free.set()
+        for step in (first, second):
+            step.join(10)
+        self.assertEqual(replies["first"][0], 400)
+        self.assertIn("added again", replies["first"][1]["error"])
+        self.assertEqual(replies["second"][0], 200)
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {})
+        self.assertIn(self.KEY, bridge.removed_profiles)
+        self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+
+    def test_a_radio_that_fails_to_close_is_still_removed(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        with mock.patch.object(bridge, "release", mock.AsyncMock(side_effect=OSError("I/O error"))):
+            self.assertEqual(self.update(op="remove_profile", id=self.RADIO)[0], 200)
+        self.assertNotIn(self.KEY, bridge.radios)
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {})
+        self.assertIn("A removed radio did not finish disconnecting: I/O error", self.log.getvalue())
+        self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+
+    def test_two_browsers_removing_the_same_radio_both_succeed(self):
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        free = self.hold_radio(self.KEY[1:])
+        replies = []
+        removers = [threading.Thread(target=lambda: replies.append(self.update(op="remove_profile", id=self.RADIO)))
+                    for _ in range(2)]
+        for remover in removers:
+            remover.start()
+        self.wait_until(lambda: len(bridge.pending_closes) == 2)  # Both wait for their turn.
+        free.set()
+        for remover in removers:
+            remover.join(10)
+        self.assertEqual([status for status, _ in replies], [200, 200], replies)
+        self.assertEqual(bridge.dashboard.snapshot()["profiles"], {})
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+        self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)  # Added again
+        self.assertEqual(self.request()[0], 200)
 
 
 class RunServerTest(unittest.TestCase):

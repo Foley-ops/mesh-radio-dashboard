@@ -90,20 +90,29 @@ radios = {}
 # Connections still opening, by radio. A radio library can't be stopped partway through connecting, so an attempt
 # goes on after its request times out, and the radio it opens is kept for the next request.
 connecting = {}
-# Radios still connecting that Disconnect or exit asked to close. Each is closed as soon as it finishes connecting.
+# Radios still connecting that Disconnect, a removal or exit asked to close. Each is closed as soon as it finishes
+# connecting.
 unwanted = set()
 # Disconnects that answered at once while a radio was still connecting, by port or Bluetooth address. Each still
 # takes its turn for the radio, and the requests ahead of it, which were already waiting, don't connect it again.
 disconnecting = {}
-# Disconnects waiting for their turn to close a radio. Each runs as a task of its own, so a Disconnect whose request
+# Disconnects and removals waiting for their turn to close a radio. Each runs as a task of its own, so one whose request
 # runs out of time behind a long one, such as a channel library scan, still closes the radio.
 pending_closes = set()
 stopping = False  # Set at exit, so no request opens a radio while the dashboard stops.
 locks = {}
-# Bluetooth radios to reconnect when their link drops, by Bluetooth address. Disconnect removes one.
+# Bluetooth radios to reconnect when their link drops, by Bluetooth address. Disconnect or a removal removes one.
 bluetooth_targets = {}
 # Bluetooth addresses that Disconnect paused. Nothing connects them again until Connect.
 paused_bluetooth = set()
+# Radios removed from the dashboard. Nothing opens them again until they are added back.
+removed_profiles = set()
+# The removals of each removed radio, until it is added again. A removal that finds them gone was overtaken by adding
+# the radio again.
+removing = {}
+# Keeps profile changes and the two sets above in step across browser requests.
+profile_changes = threading.Lock()
+REMOVED_RADIO = "This radio was removed from the dashboard. Add it again to use it."
 # Meshtastic texts not yet read by "Read next inbox message", by radio. They are saved on arrival already.
 meshtastic_inboxes = {}
 node_scans = set()
@@ -122,6 +131,13 @@ class BluetoothTarget:
     failures: int = 0
     task: asyncio.Task | None = None
     reason: str = ""  # The reason last printed for a failed retry.
+
+
+@dataclass
+class Removal:
+    """The removals of one radio, shared until it is added again."""
+    running: int = 0  # How many are still closing the radio or saving the change.
+    done: bool = False  # One of them dropped its profile.
 
 
 def profile(value):
@@ -212,7 +228,7 @@ def node_details(value):
 
 
 class Disconnected(RuntimeError):
-    """Disconnect or exit closed the radio before it finished connecting."""
+    """Disconnect, a removal or exit closed the radio before it finished connecting."""
 
     def __init__(self):
         super().__init__("The radio was disconnected before it finished connecting.")
@@ -224,6 +240,9 @@ async def connect(key, *, retry=False):
     while earlier := {other: attempt for other, attempt in connecting.items() if other[1:] == key[1:]}:
         await asyncio.wait(earlier.values())
         report_failure(earlier.get(key))
+    if key in removed_profiles:
+        # Nothing opens a removed radio, such as a request or scan that was waiting for it.
+        raise RuntimeError(REMOVED_RADIO)
     if key[1:] in disconnecting:
         raise Disconnected()  # This request was already waiting for the radio when Disconnect was pressed.
     if key[1:] in paused_bluetooth:
@@ -285,7 +304,7 @@ async def open_radio(key):
         if other != key and other[1:] == endpoint:
             await close(other)
     if key in unwanted:
-        # Closing the old radio can take a while. Don't start a connection that Disconnect or exit already declined.
+        # Closing the old radio can take a while. Don't start a connection that was declined meanwhile.
         raise Disconnected()
     if protocol == "meshtastic":
         radio = await open_meshtastic(key)
@@ -346,10 +365,12 @@ def journal_received(radio):
 
 
 def skip_background_read(key):
-    """Automatic reads leave alone a Bluetooth radio that Disconnect paused, or that is reconnecting by itself."""
+    """Automatic reads leave alone a Bluetooth radio that Disconnect paused, or that is reconnecting by itself, and
+    a radio removed from the dashboard."""
     endpoint = key[1:]
     target = bluetooth_targets.get(endpoint)
-    return endpoint in paused_bluetooth or (target is not None and (target.key != key or not connected(key)))
+    return (key in removed_profiles or endpoint in paused_bluetooth
+            or (target is not None and (target.key != key or not connected(key))))
 
 
 async def retry_bluetooth(endpoint, target):
@@ -656,6 +677,12 @@ async def execute(key, action, args, *, background=False, resume=False):
     endpoint = key[1:]
     if action == "disconnect":
         return await disconnect(key)
+    if key in removed_profiles:
+        # A browser that hasn't caught up with the removal yet must not open the radio again. Say so at once, instead
+        # of after waiting behind a long request.
+        if background:
+            return {"skipped": True}
+        raise RuntimeError(REMOVED_RADIO)
     if action == "overview" and resume and not background:
         paused_bluetooth.discard(endpoint)  # Connect resumes a Bluetooth radio that Disconnect paused.
     if background and skip_background_read(key):
@@ -729,6 +756,71 @@ async def disconnect(key):
     # If this request runs out of time waiting for its turn, the close still happens once the radio is free.
     await asyncio.shield(task)
     return {"connected": False}
+
+
+async def release_profile(key):
+    """Close a radio whose profile is being removed. removed_profiles already keeps it from opening again, so unlike
+    Disconnect this pauses nothing and closes only this profile's connection. The other firmware's profile on the same
+    port or Bluetooth address stays usable, and a Disconnect pressed meanwhile keeps its pause."""
+    endpoint = key[1:]
+    target = bluetooth_targets.get(endpoint)
+    if target is not None and target.key == key:
+        bluetooth_targets.pop(endpoint)  # Stop reconnecting it by itself.
+    stop_opening(key)
+    if key in radios:
+        task = asyncio.create_task(close_profile_in_turn(key))
+        pending_closes.add(task)
+        task.add_done_callback(pending_closes.discard)
+        # If the removal runs out of time waiting for its turn, the close still happens once the radio is free.
+        await asyncio.shield(task)
+
+
+async def close_profile_in_turn(key):
+    async with locks.setdefault(key[1:], asyncio.Lock()):
+        try:
+            await close(key)
+        except Exception as error:
+            # close() has let go of the radio already, so the removal goes ahead.
+            reason = str(error) or type(error).__name__
+            print(f"A removed radio did not finish disconnecting: {reason}", file=sys.stderr, flush=True)
+
+
+def stop_opening(key):
+    """Close this profile's connection as soon as it connects, if one is still opening."""
+    attempt = connecting.get(key)
+    if attempt is not None and not attempt.done():
+        unwanted.add(key)
+
+
+def forget_removal(key):
+    removed_profiles.discard(key)
+    removing.pop(key, None)
+
+
+def remove_radio(key):
+    """Close a radio and drop its profile. Its messages, channels and library stay."""
+    with profile_changes:
+        removal = removing.setdefault(key, Removal())
+        removal.running += 1
+        removed_profiles.add(key)  # From now on nothing opens it, such as another browser's automatic read.
+    try:
+        closing = asyncio.run_coroutine_threadsafe(release_profile(key), loop)
+        try:
+            closing.result(timeout=REQUEST_TIMEOUT)
+        except TimeoutError:
+            pass  # As with Disconnect, it closes as soon as the request ahead of it finishes.
+        with profile_changes:
+            if removing.get(key) is not removal:
+                raise RuntimeError("This radio was added again while it was being removed.")
+            revision = dashboard.remove_profile(":".join(key))
+            removal.done = True
+            return revision
+    finally:
+        with profile_changes:
+            removal.running -= 1
+            # If every removal of this radio failed, the radio can open again.
+            if not removal.running and not removal.done and removing.get(key) is removal:
+                forget_removal(key)
 
 
 async def close_in_turn(key):
@@ -1215,7 +1307,12 @@ def update_dashboard(request):
         prefs = validated_preferences(request.get("preferences", {}))
         inboxes = {":".join(profile(key)): legacy_inbox(history)
                    for key, history in request.get("inboxes", {}).items()}
-        dashboard.migrate(client, profiles, prefs, inboxes)
+        with profile_changes:
+            # A removed radio that this import brought back is in use again, and a removal of it that is still
+            # running answers that it was added again. The import doesn't add a radio that is still saved, so a
+            # removal of that one goes on.
+            for radio in dashboard.migrate(client, profiles, prefs, inboxes):
+                forget_removal(profile(radio))
         return dashboard.snapshot()
     if op == "save_library_channel":
         radio = ":".join(profile(request["radio"]))
@@ -1223,7 +1320,13 @@ def update_dashboard(request):
     if op == "preferences":
         revision = dashboard.set_preferences(validated_preferences(request.get("preferences", {})))
     elif op == "profile":
-        revision = dashboard.set_profile(":".join(profile(request["id"])), validated_radio_label(request["label"]))
+        key = profile(request["id"])
+        label = validated_radio_label(request["label"])
+        with profile_changes:
+            revision = dashboard.set_profile(":".join(key), label)
+            forget_removal(key)
+    elif op == "remove_profile":
+        revision = remove_radio(profile(request["id"]))
     elif op == "channel_scope":
         key = profile(request["radio"])
         slot, name, scope = request["slot"], request["channel_name"], request["scope"]

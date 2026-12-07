@@ -97,6 +97,31 @@ class StoreTest(unittest.TestCase):
         self.store.migrate("browser-2", {RADIO: "Desk"}, {}, {RADIO: inbox})
         self.assertEqual(len(self.messages()), 2)
 
+    def test_migration_reports_the_radios_it_added(self):
+        self.store.set_profile(RADIO, "Desk")
+        self.assertEqual(self.store.migrate("browser-1", {RADIO: "Old", "meshcore:usb:COM5": "Bench"}, {}, {}),
+                         ["meshcore:usb:COM5"])
+        self.assertEqual(self.store.snapshot()["profiles"], {RADIO: "Desk", "meshcore:usb:COM5": "Bench"})
+        self.assertEqual(self.store.migrate("browser-1", {"meshcore:usb:COM6": "Late"}, {}, {}), [])  # Once only
+
+    def test_removing_a_profile_keeps_its_history(self):
+        self.store.set_profile(RADIO, "Desk")
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(1, "Ann: hi", 1700000000))
+        self.store.retain_channels(RADIO, {1: ("Club", b"k")})
+        self.store.mark_scope_reset(RADIO, True)
+        saved = self.store.channel_library(RADIO)["saved"]
+        before = self.store.snapshot()["revision"]
+        revision = self.store.remove_profile(RADIO)
+        self.assertGreater(revision, before)
+        self.assertEqual(self.store.snapshot()["profiles"], {})
+        self.assertEqual(len(self.messages()), 1)
+        self.assertEqual(self.store.channel_library(RADIO)["saved"], saved)
+        self.assertTrue(self.store.scope_reset_pending(RADIO))
+        self.assertEqual(self.store.remove_profile(RADIO), revision)
+        self.store.set_profile(RADIO, "Desk")
+        self.assertEqual(self.store.snapshot()["profiles"], {RADIO: "Desk"})
+        self.assertEqual(self.messages()[0]["text"], "Ann: hi")
+
     def test_backup_copies_the_database(self):
         self.store.set_profile(RADIO, "Desk")
         destination = Path(self.folder.name) / "backup.sqlite3"
