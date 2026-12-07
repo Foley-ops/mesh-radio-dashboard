@@ -70,6 +70,13 @@ class PageTest(unittest.TestCase):
         self.assertIn("tab(selected==='Operator Mode'||[...$('tabs').children].some(button=>button.textContent===selected)"
                       "?selected:'Overview');", switch)
 
+    def test_channels_has_one_read_and_import_button(self):
+        # "Read All" did the same as "Read & import channels", which the README and the empty-slot hint name.
+        self.assertNotIn("readAllChannelSlots", PAGE)
+        self.assertNotIn(">Read All<", PAGE)
+        self.assertEqual(PAGE.count("chatRequest('scan_channel_library'"), 1)
+        self.assertIn("$('scanChannelLibrary').onclick=()=>runChannelLibrary(", PAGE)
+
 
 def page_code(pattern):
     found = re.search(pattern, PAGE)

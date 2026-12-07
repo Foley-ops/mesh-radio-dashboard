@@ -195,9 +195,8 @@ are empty. The scan adds restorable channels to **Saved channels** and
 reports how many were already present. The same channel name and shared
 key are saved once per radio. The primary slot stays protected.
 
-- **Read slot** verifies one row before editing it. Use **Read All** at the
-  top of the **Action** column to verify every slot and import the channel
-  configurations into the library.
+- **Read slot** verifies one row before editing it. Click
+  **Read & import channels** again to verify every slot.
 - **Add** fills an empty secondary slot with a saved or new channel.
 - **Remove** frees a secondary slot and keeps its configuration and saved
   messages. **Swap** replaces the channel with another saved configuration.

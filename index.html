@@ -312,7 +312,6 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #channelSlotRows td:first-child{white-space:nowrap}
 .channel-manager td:last-child{text-align:right}
 .channel-manager :is(th,td) button{font-size:.82rem;padding:5px 8px;white-space:nowrap}
-.channel-slot-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
 .channel-slot-actions{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .channel-manager details{margin-top:13px}
 .channel-manager .library-filter input,#libraryPlacement select{width:100%}
@@ -571,7 +570,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     <p id="channelSlotSummary" class="muted"></p>
     <table aria-label="Radio channel slots">
       <thead><tr><th scope="col">Slot</th><th scope="col">Channel</th><th scope="col">State</th>
-        <th scope="col"><div class="channel-slot-heading">Action<button id="readAllChannelSlots" type="button" title="Read and import all slots on this radio">Read All</button></div></th>
+        <th scope="col">Action</th>
       </tr></thead>
       <tbody id="channelSlotRows"></tbody>
     </table>
@@ -2515,7 +2514,7 @@ function renderChannelLibrary(){
   const loaded=verified.filter(([,entry])=>entry.name);
   const unknown=capacity-verified.length;
   const checked=library.checked_at?new Date(library.checked_at).toLocaleTimeString():'';
-  $('scanChannelLibrary').disabled=$('readAllChannelSlots').disabled=Boolean(libraryTaskRadio)||!id;
+  $('scanChannelLibrary').disabled=Boolean(libraryTaskRadio)||!id;
   $('libraryAddForm').querySelector('button').disabled=Boolean(libraryTaskRadio)||!id;
   $('channelSlotSummary').textContent=capacity?[
     loaded.length+' of '+capacity+' slots verified loaded',
@@ -2747,7 +2746,7 @@ $('libraryPlacementForm').onsubmit=async event=>{
     libraryPlacementStatus.textContent=result?.message||'Wait for the current radio operation to finish.';
   }
 };
-$('scanChannelLibrary').onclick=$('readAllChannelSlots').onclick=()=>runChannelLibrary(radio=>chatRequest('scan_channel_library',{},false,radio),library=>{
+$('scanChannelLibrary').onclick=()=>runChannelLibrary(radio=>chatRequest('scan_channel_library',{},false,radio),library=>{
   const unread=Math.max(0,library.capacity-Object.values(library.slots).filter(entry=>!entry.unverified).length);
   if(library.imported===undefined)return 'Radio slots read. '+library.saved.length+' channels in the library.';
   const count=library.imported??0;
