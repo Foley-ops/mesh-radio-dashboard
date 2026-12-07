@@ -27,6 +27,7 @@ from dashboard_store import DashboardStore
 from dashboard_updates import UpdateManager
 from meshcore.events import Event, EventDispatcher, EventType
 from meshcore.packets import PacketType
+from meshcore.parsing import parse_status
 from meshcore.reader import MessageReader
 from meshtastic.protobuf import config_pb2, localonly_pb2
 from test_channel_library import FakeCommands
@@ -529,7 +530,7 @@ class HttpTest(unittest.TestCase):
                    ("load_library_channel", "meshcore:usb:COM4"),
                    ("unload_library_channel", "meshtastic:ble:AA:BB:CC:DD:EE:FF"),
                    ("send_chan_msg", "meshcore:usb:COM4"), ("get_msg", "meshtastic:usb:COM4"),
-                   ("scan_nodes", "meshcore:usb:COM4")]
+                   ("scan_nodes", "meshcore:usb:COM4"), ("req_status_sync", "meshcore:usb:COM4")]
         reads = [("get_lora_settings", "meshtastic:usb:/dev/ttyACM0"), ("scan_channel_library", "meshcore:usb:COM4"),
                  ("get_editable_settings", "meshtastic:usb:COM4"), ("get_editable_settings", "meshcore:usb:COM4"),
                  ("get_channel", "meshtastic:usb:COM4")]
@@ -806,6 +807,47 @@ class ExecuteTest(unittest.TestCase):
             connect.assert_awaited_once_with(key)
         self.assertFalse(bridge.update_dashboard({"op": "profile", "id": radio_id,
                                                   "label": "Renamed radio"})["channel_import_pending"])
+
+    def test_remote_node_that_does_not_reply_is_named(self):
+        # The library returns None when the other node sends no reply, or when the radio refuses to send the request.
+        class Commands:
+            async def req_status_sync(self, contact, timeout=0, min_timeout=0):
+                return None
+
+            async def req_telemetry_sync(self, contact, timeout=0, min_timeout=0):
+                return None
+
+        async def connected(key):
+            return SimpleNamespace(commands=Commands(), contacts={"ab" * 32: {"adv_name": "Hilltop"}})
+
+        key = ("meshcore", "usb", "COM4")
+        with mock.patch.object(bridge, "connect", connected):
+            for action in ("req_status_sync", "req_telemetry_sync"):
+                with self.subTest(action=action), self.assertRaisesRegex(RuntimeError, r"^No reply from Hilltop\."):
+                    asyncio.run(bridge.execute(key, action, {"contact": "AB" * 32}))
+            with self.assertRaisesRegex(RuntimeError, r"^No reply from contact cdcdcdcdcdcd\."):
+                asyncio.run(bridge.execute(key, "req_status_sync", {"contact": "cd" * 32}))
+
+    def test_remote_replies_come_back_as_events(self):
+        status = parse_status(bytes(56), pubkey_prefix="abababababab")
+        readings = [{"channel": 1, "type": "voltage", "value": 4.1}]
+
+        class Commands:
+            async def req_status_sync(self, contact, timeout=0, min_timeout=0):
+                return status
+
+            async def req_telemetry_sync(self, contact, timeout=0, min_timeout=0):
+                return readings
+
+        async def connected(key):
+            return SimpleNamespace(commands=Commands(), contacts={})
+
+        key, args = ("meshcore", "usb", "COM4"), {"contact": "ab" * 32}
+        with mock.patch.object(bridge, "connect", connected):
+            self.assertEqual(asyncio.run(bridge.execute(key, "req_status_sync", dict(args))),
+                             {"event": "status_response", "data": status})
+            self.assertEqual(asyncio.run(bridge.execute(key, "req_telemetry_sync", dict(args))),
+                             {"event": "telemetry_response", "data": {"readings": readings}})
 
     def setUp(self):
         bridge.locks.clear()
