@@ -130,6 +130,10 @@ or paste the key from the `api-token` file in the data folder. In Docker,
 other programs, other accounts on the same computer, and websites you visit
 from controlling your radios.
 
+In Docker you can set a fixed key with `MESH_DASHBOARD_TOKEN` in `.env`. It
+needs at least 16 characters and no spaces. Use a random key, such as the
+output of `openssl rand -hex 24`.
+
 Before the launcher hands the key to a running dashboard, the dashboard must
 prove it already holds the key. If another program has taken the port, the
 launcher says so instead of opening it.
