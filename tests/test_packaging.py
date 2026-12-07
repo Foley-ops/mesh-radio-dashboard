@@ -3,7 +3,9 @@
 
 import ast
 import hashlib
+from importlib import metadata
 import re
+import sys
 import unittest
 
 import support
@@ -38,6 +40,31 @@ def program_files(name, found=None):
     return found
 
 
+def imported_modules(names):
+    """Top-level module names that these program files import."""
+    modules = set()
+    for name in names:
+        for node in ast.walk(ast.parse((ROOT / name).read_bytes())):
+            if isinstance(node, ast.Import):
+                modules.update(alias.name.partition(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                modules.add(node.module.partition(".")[0])
+    return modules
+
+
+def normalized(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def direct_requirements():
+    names = set()
+    for line in (ROOT / "requirements.in").read_text("utf-8").splitlines():
+        line = line.partition("#")[0].strip()
+        if line:
+            names.add(normalized(re.split(r"[\s\[;<>=!~]", line, maxsplit=1)[0]))
+    return names
+
+
 def docker_copies():
     dockerfile = (ROOT / "Dockerfile").read_text("utf-8").replace("\\\n", " ")
     copied = set()
@@ -56,6 +83,20 @@ class PackagingTest(unittest.TestCase):
         for name in build_release.COMMON_FILES + sum(build_release.LAUNCHERS.values(), ()):
             self.assertTrue((ROOT / name).is_file(), name)
         self.assertFalse((ROOT / "build_windows_zip.py").exists(), "build_release.py replaced build_windows_zip.py.")
+
+    def test_requirements_in_names_every_package_the_dashboard_imports(self):
+        files = program_files("bridge.py") | program_files("dashboard_launcher.py")
+        listed = direct_requirements()
+        providers = metadata.packages_distributions()
+        third_party = {
+            module for module in imported_modules(files)
+            if module not in sys.stdlib_module_names and not (ROOT / f"{module}.py").is_file()
+        }
+        self.assertTrue(third_party)
+        for module in sorted(third_party):
+            with self.subTest(module=module):
+                packages = {normalized(package) for package in providers.get(module, [])}
+                self.assertTrue(packages & listed, f"{module} comes from {sorted(packages)}, not listed in requirements.in.")
 
     def test_docker_image_includes_every_module_the_bridge_imports(self):
         copied = docker_copies()
