@@ -103,6 +103,9 @@ html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=maco
 .map-area{border:1.5px dashed #e8f1f7;border-radius:50%;background:rgba(169,189,201,.15);box-shadow:0 0 0 1px rgba(13,20,27,.4)}
 .map-ring-label{color:#d9f3e8;font-size:.75rem;white-space:nowrap;text-shadow:0 0 3px #0d141b,0 0 3px #0d141b,0 0 3px #0d141b}
 #nodeMap .leaflet-bar a{background:var(--surface);color:var(--text);border-bottom-color:var(--line)}
+#nodeMap:focus-visible,#nodeMap .leaflet-bar a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* The map's tiles cover its own outline, so the ring is drawn again above them. It follows the map's outline, which Leaflet hides after a mouse press. */
+#nodeMap:focus-visible::after{content:"";position:absolute;inset:0;z-index:1001;pointer-events:none;outline:inherit;outline-offset:-2px}
 #nodeMap .leaflet-bar a:hover,#nodeMap .leaflet-bar a:focus-visible{background:#233b43}
 #nodeMap .leaflet-bar a.leaflet-disabled{background:#101b24;color:#5d7383}
 #nodeMap .leaflet-control-attribution,#nodeMap .leaflet-control-scale-line{background:rgba(13,20,27,.85);color:#cfdde6}
@@ -169,7 +172,7 @@ html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=maco
 .app-version{padding:2px 7px;border:1px solid var(--line);border-radius:5px;color:var(--muted);font: .77rem/1.4 var(--mono)}
 :root{
   --bg:#09121c;--surface:#111f2e;--line:#2a4155;--accent:#79ebcf;--muted:#adc2d2;
-  --text:#f0f7fd;--surface-inset:#0b1724;--selected-bg:#173638;--selected-line:#387166;--selected-text:#b7ffe8;--mono:"Cascadia Mono",Consolas,ui-monospace,Menlo,"DejaVu Sans Mono","Liberation Mono",monospace;
+  --text:#f0f7fd;--surface-inset:#0b1724;--selected-bg:#173638;--selected-line:#52a08b;--selected-text:#b7ffe8;--mono:"Cascadia Mono",Consolas,ui-monospace,Menlo,"DejaVu Sans Mono","Liberation Mono",monospace;--field-line:#557189;
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,Roboto,Ubuntu,Cantarell,"Noto Sans","Helvetica Neue",Arial,sans-serif;
 }
 code,pre{font-family:var(--mono)}
@@ -180,9 +183,13 @@ html{min-height:100%}
 body{color:var(--text);background:radial-gradient(ellipse 42rem 36rem at 80% 0%,#152b3d,transparent) no-repeat,var(--bg);font-size:15px}
 main,main.operator-active{max-width:1480px;padding:24px clamp(16px,3.5vw,48px) 44px}
 button,input,select,.compose textarea{background:var(--surface-inset);border-radius:7px}
+input,select,textarea,.compose textarea{border-color:var(--field-line)}
+::placeholder{color:#8299aa;opacity:1}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{
   outline:2px solid var(--accent);outline-offset:3px
 }
+:is(.threads,.message-search-results,.public-channel-list,.workspace-nav .tabs) button:focus-visible{outline-offset:-4px}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
 button:disabled{cursor:default}
 button.primary:hover:not(:disabled){background:#a6f3df}
 :is(#removeRadio,button.error):is(:hover:not(:disabled),:focus-visible){border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad)}
@@ -352,6 +359,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .editable-settings-fields{border:0;padding:0;margin:0;min-width:0}
 .editable-settings-fields label{overflow-wrap:anywhere}
 .editable-settings-fields small{display:block;color:var(--muted);margin-top:4px}
+.editable-settings-fields textarea{padding:10px 14px;border:1px solid var(--field-line);border-radius:7px;background:var(--surface-inset);color:inherit;font:.875rem/1.4 var(--mono);resize:vertical}
 #editableSettingsStatus[data-tone=warning]{color:var(--tone)}
 #saveEditableSettings{margin-top:14px}
 #meshtasticDeviceForm>button{margin-top:10px}
@@ -418,6 +426,27 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
   .telemetry-tile header{flex-direction:column;align-items:flex-start;gap:2px}
   .telemetry-tone{min-height:1.1em}
 }
+@media (pointer:coarse){
+  :is(.radio-settings-actions,.operator-actions,.slot-list,.public-channel-result,.overview-actions,.map-popup) button,
+  .channel-manager :is(th,td) button,.channel-thread>button.error,.message-reply,.message-search-more,
+  .operator-older,.operator-latest,.nearby-detail-toggle{min-height:40px}
+  summary{padding-block:8px}
+}
+@media (forced-colors:active){
+  /* The app's own selected colours are more specific, so these must be important to use the system's colours. */
+  button[aria-pressed=true],#addRadio[aria-expanded=true],.emoji-trigger[aria-expanded=true]{forced-color-adjust:none;background:Highlight!important;color:HighlightText!important;border-color:Highlight!important}
+  /* A focus ring outside a selected control sits on the page, and one inside it sits on Highlight. */
+  :is(button[aria-pressed=true],.emoji-trigger[aria-expanded=true]):focus-visible,#addRadio[aria-expanded=true]:focus-visible{outline-color:CanvasText}
+  :is(.threads,.message-search-results,.public-channel-list,.workspace-nav .tabs) button[aria-pressed=true]:focus-visible{outline-color:HighlightText}
+  button[aria-pressed=true] .slot-label{color:inherit}
+  /* A band in the page colour inside the map's ring keeps it visible against the frame and light tiles. */
+  #nodeMap:focus-visible::before{content:"";position:absolute;inset:2px;z-index:1001;pointer-events:none;outline:inherit;outline-offset:-2px;forced-color-adjust:none;outline-color:Canvas}
+  button:disabled{color:GrayText;border-color:GrayText}
+  .status::before,.switch-radio small[data-tone]::before,.snapshot::before,.telemetry-meter span,.telemetry-signal i.filled{forced-color-adjust:none;background:CanvasText}
+  .telemetry-meter{border:1px solid CanvasText}
+  .map-node,.map-area{forced-color-adjust:none}
+}
+@media (prefers-contrast:more){:root{--line:#6d8aa1;--muted:#d0dde7;--field-line:#7d98ad;--selected-line:var(--accent)}}
 </style>
 <main>
 <header class="brandbar">
@@ -1773,7 +1802,10 @@ async function checkStreetTiles(){
   applyStreetMap();
 }
 function createNodeMap(){
-  nodeMap=L.map('nodeMap',{scrollWheelZoom:false,worldCopyJump:true}).setView([20,0],2);
+  // Leaflet's zoom, fade and drag animations are the page's only motion; skip them when the system asks for less.
+  const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  nodeMap=L.map('nodeMap',{scrollWheelZoom:false,worldCopyJump:true,zoomAnimation:!calm,fadeAnimation:!calm,
+    markerZoomAnimation:!calm,inertia:!calm}).setView([20,0],2);
   nodeMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
   L.control.scale({imperial:false}).addTo(nodeMap);
   // Keyboard users go straight from a marker to its popup's Details button, instead of past every other marker.
