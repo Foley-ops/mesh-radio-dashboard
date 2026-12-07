@@ -1196,6 +1196,46 @@ class SetNameTest(unittest.TestCase):
         device.interface.localNode.setOwner.assert_called_once_with(long_name="Hilltop")
 
 
+class LoRaSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.device, self.sent = meshtastic_device("2.7.26")
+        self.current = config_pb2.Config.LoRaConfig(
+            region=config_pb2.Config.LoRaConfig.US, use_preset=True,
+            hop_limit=3, tx_enabled=True, tx_power=30, ignore_mqtt=True,
+        )
+        self.device.read_lora_settings = lambda: self.current
+        self.args = {"region": self.current.region, "preset": self.current.modem_preset,
+                     "frequency_slot": self.current.channel_num, "clear_frequency_override": False,
+                     "revision": meshtastic_radio.lora_config_view(self.current)["revision"]}
+
+    def test_save_sends_zero_and_false_and_preserves_other_fields(self):
+        settings = dict(self.args, frequency_slot=12, hop_limit=0, tx_enabled=False, tx_power=0)
+        result, changed = self.device.write_lora_settings(**settings)
+        self.assertTrue(changed)
+        self.assertEqual(len(self.sent), 1)
+        written = self.sent[0].set_config.lora
+        self.assertEqual((written.channel_num, written.hop_limit, written.tx_enabled, written.tx_power), (12, 0, False, 0))
+        self.assertTrue(written.ignore_mqtt)
+        self.assertTrue(written.use_preset)
+        self.assertEqual(result, meshtastic_radio.lora_config_view(written))
+        self.assertEqual(self.current.tx_power, 30)
+
+    def test_legacy_write_keeps_hops_and_transmit_settings(self):
+        result, changed = self.device.write_lora_settings(**dict(self.args, frequency_slot=12))
+        self.assertTrue(changed)
+        self.assertEqual(len(self.sent), 1)
+        for field in ("hop_limit", "tx_enabled", "tx_power"):
+            self.assertEqual(result["settings"][field], getattr(self.current, field))
+
+    def test_invalid_fields_and_stale_read_do_not_send_any_config(self):
+        for field, value in (("hop_limit", -1), ("hop_limit", 8), ("hop_limit", True), ("tx_enabled", 1),
+                             ("tx_power", -1), ("tx_power", 37), ("tx_power", "20"), ("revision", "stale")):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(ValueError):
+                    self.device.write_lora_settings(**dict(self.args, **{field: value}))
+        self.assertEqual(self.sent, [])
+
+
 class DeviceSettingsTest(unittest.TestCase):
     """Role and rebroadcast choices follow the firmware, so the radio never gets one it rejects or rewrites."""
 

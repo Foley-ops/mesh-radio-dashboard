@@ -27,7 +27,9 @@ from meshcore import MeshCore
 from meshcore.events import EventType
 from meshcore_ble import connect_meshcore_ble
 from meshcore_contacts import parse_contact, save_contact
+from meshcore_settings import read_meshcore_editor, write_meshcore_editor
 from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
+from meshtastic_settings import EditableSettingsReadError, editable_settings, finish_editable_settings
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore
 from channel_library import ACTIONS as CHANNEL_LIBRARY_ACTIONS, ChannelLibrary, save_manual_channel
@@ -673,6 +675,8 @@ async def execute(key, action, args, *, background=False, resume=False):
             return await meshtastic_lora_settings(key, action, args)
         if action in {"get_meshtastic_device_config", "set_meshtastic_device_config"}:
             return await meshtastic_device_settings(key, action, args)
+        if action in {"get_editable_settings", "set_editable_settings"}:
+            return await editable_radio_settings(key, action, args)
         if action in CHANNEL_LIBRARY_ACTIONS:
             library = ChannelLibrary(dashboard, key, await connect(key))
             if action == "scan_channel_library":
@@ -767,6 +771,54 @@ async def reconnect_meshtastic_config(key):
     return await connect(key)
 
 
+async def edit_meshtastic_settings(key, radio, section, revision, changes):
+    try:
+        return await asyncio.to_thread(editable_settings, radio, section=section, revision=revision, changes=changes)
+    except EditableSettingsReadError as exc:
+        if changes is not None and exc.pending is None:
+            raise RuntimeError("Could not read the settings before saving. Read them again before retrying.") from None
+        try:
+            radio = await reconnect_meshtastic_config(key)
+            if exc.pending is not None:
+                return await asyncio.to_thread(finish_editable_settings, radio, exc.pending, from_handshake=True)
+            return await asyncio.to_thread(editable_settings, radio, section=section, from_handshake=True)
+        except (Exception, SystemExit):
+            if exc.pending is not None:
+                raise RuntimeError("The radio did not confirm the save. Reconnect and read its settings before retrying.") from None
+            raise RuntimeError(f"Could not read the settings after reconnecting. Check {link_check(key)} and try again.") from None
+    except SystemExit:
+        raise RuntimeError("Meshtastic refused this request. Check the values and try again.") from None
+
+
+async def editable_radio_settings(key, action, args):
+    saving = action == "set_editable_settings"
+    allowed = {"section", "revision", "changes"} if saving else {"section"}
+    if not isinstance(args, dict) or args.keys() - allowed:
+        raise ValueError("Choose a settings section and enter its settings.")
+    section = args.get("section")
+    if (saving or section is not None) and (not isinstance(section, str) or not section):
+        raise ValueError("Choose a settings section to open.")
+    revision, changes = args.get("revision"), args.get("changes")
+    if saving and (not isinstance(revision, str) or not revision or not isinstance(changes, dict) or not changes):
+        raise ValueError("Read the current settings and enter the changes to save.")
+    radio = await connect(key)
+    if key[0] == "meshtastic":
+        work = edit_meshtastic_settings(key, radio, section, revision, changes)
+    else:
+        if saving or section == "scope":
+            await recover_meshcore_scope(radio.commands, ":".join(key))
+        if not saving:
+            return await read_meshcore_editor(radio.commands, section, transport=key[1])
+        work = write_meshcore_editor(radio.commands, section, revision, changes, transport=key[1])
+    # Keep the endpoint locked until the settings operation finishes, even if the HTTP request times out.
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
 async def meshtastic_lora_settings(key, action, args):
     if key[0] != "meshtastic":
         raise ValueError("These LoRa settings are available for Meshtastic radios.")
@@ -786,7 +838,9 @@ async def meshtastic_lora_settings(key, action, args):
     if not changed:
         return expected
 
-    requested = ("region", "preset", "frequency_slot", "frequency_override")
+    editable = {"hop_limit": "hop limit", "tx_enabled": "transmit enabled", "tx_power": "transmit power"}
+    requested = ("region", "preset", "frequency_slot", "frequency_override",
+                 *(field for field in editable if args.get(field) is not None))
     verified = None
     for attempt in range(2):
         try:
@@ -799,11 +853,16 @@ async def meshtastic_lora_settings(key, action, args):
             except Exception:
                 break
         verified = lora_config_view(saved)
-        if all(verified["settings"][field] == expected["settings"][field] for field in requested):
+        mismatched = [field for field in requested if verified["settings"][field] != expected["settings"][field]]
+        if not mismatched:
             return verified
         if attempt == 0:
             await asyncio.sleep(0.4)
     if verified is not None:
+        if all(field in editable for field in mismatched):
+            fields = ", ".join(editable[field] for field in mismatched)
+            return {**verified, "warning": f"The radio reported different values for {fields}. "
+                    "The editor shows the settings read back from the radio."}
         raise RuntimeError("The radio reported different LoRa settings after saving. Read its current settings before retrying.")
     raise RuntimeError("The settings were sent, but the radio did not confirm them. Read the settings again before retrying.")
 
@@ -1322,7 +1381,7 @@ class Handler(BaseHTTPRequestHandler):
             transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
             changes_radio = action in {
                 "load_library_channel", "unload_library_channel", "set_lora_settings", "set_meshtastic_device_config",
-                "import_meshcore_contact",
+                "import_meshcore_contact", "set_editable_settings",
             }
             if (transmits or changes_radio or (action == "scan_nodes" and key[0] == "meshcore")) and request.get("confirm") is not True:
                 raise ValueError("Confirm this action before sending it to the radio.")
@@ -1344,6 +1403,8 @@ def timed_out(key, action):
         # Its close goes on waiting for its turn.
         return ("The radio is busy with another request, such as a channel library scan, and disconnects as soon as "
                 "that finishes.")
+    if action == "set_editable_settings":
+        return "The radio has not confirmed the save yet. Wait a moment, then read its settings before retrying."
     # This runs on the request's thread while the radio loop adds and removes connections, so look at a copy.
     if any(other[1:] == key[1:] for other in tuple(connecting)):
         # The connection goes on, and the next request uses the radio once it is ready.

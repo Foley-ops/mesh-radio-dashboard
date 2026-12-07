@@ -325,8 +325,16 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .settings-editor-fields input,.settings-editor-fields select{width:100%;min-width:0}
 .settings-editor form>p{margin:9px 0}
 .settings-editor .lora-fixed label{display:flex;align-items:center;gap:8px}
-#loraStatus:empty,#meshtasticDeviceStatus:empty{display:none}
-#meshtasticDeviceTarget{margin:4px 0 0}
+#editableSettingsTarget,#loraTarget,#meshtasticDeviceTarget{margin:4px 0 0}
+#editableSettingsStatus:empty,#editableSettingsDescription:empty,#loraStatus:empty,#meshtasticDeviceStatus:empty{display:none}
+.editable-settings-picker{align-items:flex-end;margin-top:5px}
+.editable-settings-picker label{flex:1 1 13rem;margin:9px 0 0;max-width:28rem}
+.editable-settings-picker select,.editable-settings-fields textarea{width:100%}
+.editable-settings-fields{border:0;padding:0;margin:0;min-width:0}
+.editable-settings-fields label{overflow-wrap:anywhere}
+.editable-settings-fields small{display:block;color:var(--muted);margin-top:4px}
+#editableSettingsStatus[data-tone=warning]{color:var(--tone)}
+#saveEditableSettings{margin-top:14px}
 #meshtasticDeviceForm>button{margin-top:10px}
 .channel-state{display:inline-block;padding:3px 7px;border-radius:5px;background:var(--tone-bg);color:var(--tone);font-size:.78rem;font-weight:600}
 #libraryPlacement{width:min(32rem,calc(100% - 24px));padding:19px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text)}
@@ -345,6 +353,8 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .radio-settings-card .status{white-space:nowrap}
 .radio-settings-meta{margin:5px 0;color:var(--muted);font-size:.8rem}
 .radio-settings-meta:empty,.radio-settings-note:empty{display:none}
+.radio-settings-card>.radio-settings-actions{justify-content:flex-start;margin-top:8px}
+.radio-settings-actions button{padding:5px 9px;font-size:.8rem}
 .radio-settings-note{margin:6px 0 0;font-size:.85rem}
 .radio-settings-fields section{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .radio-settings-fields h4{margin:0 0 7px;font-size:.85rem}
@@ -632,9 +642,31 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     </section>
   </div>
 </section>
-<section id="loraSettings" class="card settings-editor" aria-labelledby="loraHeading" hidden>
+<section id="editableSettings" class="card settings-editor" aria-labelledby="editableSettingsHeading" tabindex="-1" hidden>
   <div class="row settings-editor-heading">
-    <h2 id="loraHeading">Meshtastic LoRa settings</h2>
+    <div>
+      <h2 id="editableSettingsHeading">Radio settings</h2>
+      <p id="editableSettingsTarget" class="muted"></p>
+    </div>
+    <button id="findEditableSettings" type="button">Find editable settings</button>
+  </div>
+  <div id="editableSettingsPicker" class="row editable-settings-picker" hidden>
+    <label>Setting category<select id="editableSettingsSection"></select></label>
+    <button id="readEditableSettings" type="button">Read this section</button>
+  </div>
+  <p id="editableSettingsDescription" class="muted"></p>
+  <p id="editableSettingsStatus" class="muted" role="status"></p>
+  <form id="editableSettingsForm" autocomplete="off" hidden>
+    <fieldset id="editableSettingsFields" class="settings-editor-fields editable-settings-fields" aria-label="Editable settings"></fieldset>
+    <button id="saveEditableSettings" class="primary" type="submit" disabled>Save settings</button>
+  </form>
+</section>
+<section id="loraSettings" class="card settings-editor" aria-labelledby="loraHeading" tabindex="-1" hidden>
+  <div class="row settings-editor-heading">
+    <div>
+      <h2 id="loraHeading">Meshtastic LoRa settings</h2>
+      <p id="loraTarget" class="muted"></p>
+    </div>
     <button id="readLoraSettings" type="button">Read settings</button>
   </div>
   <p id="loraStatus" class="muted" role="status"></p>
@@ -643,8 +675,12 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
       <label>Region<select id="loraRegion" required></select></label>
       <label>Modem preset<select id="loraPreset" required></select></label>
       <label>Frequency slot<input id="loraSlot" type="number" min="0" max="4294967295" step="1" required aria-describedby="loraSlotHint"></label>
+      <label>Hop limit<input id="loraHopLimit" type="number" step="1" required aria-describedby="loraTransmitHint"></label>
+      <label>Transmit enabled<select id="loraTxEnabled"><option value="on">On</option><option value="off">Off</option></select></label>
+      <label>Transmit power (dBm)<input id="loraTxPower" type="number" step="1" required aria-describedby="loraTransmitHint"></label>
     </div>
     <p class="muted" id="loraSlotHint">Use 0 for automatic, or enter the frequency slot used by your mesh. This is separate from the messaging channel slot.</p>
+    <p class="muted" id="loraTransmitHint">Hop limit ranges from 0 to 7. Set transmit power to 0 to let the radio choose, or enter 1 to 36 dBm. The radio can adjust this value for its region and hardware.</p>
     <p class="muted" id="loraCustom" hidden></p>
     <div class="lora-fixed" id="loraFixed" hidden>
       <p class="muted" id="loraFixedHint"></p>
@@ -653,7 +689,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     <button class="primary" id="saveLoraSettings" type="submit" disabled>Save LoRa settings</button>
   </form>
 </section>
-<section id="meshtasticDeviceSettings" class="card settings-editor" aria-labelledby="meshtasticDeviceHeading" hidden>
+<section id="meshtasticDeviceSettings" class="card settings-editor" aria-labelledby="meshtasticDeviceHeading" tabindex="-1" hidden>
   <div class="row settings-editor-heading">
     <div>
       <h2 id="meshtasticDeviceHeading">Meshtastic device settings</h2>
@@ -690,6 +726,11 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
   <article class="card radio-settings-card">
     <div class="row"><h3></h3><span class="status" data-tone="neutral"></span></div>
     <p class="radio-settings-meta"></p>
+    <div class="row radio-settings-actions">
+      <button type="button" data-settings-editor="editableSettings">Edit radio settings</button>
+      <button type="button" data-settings-editor="loraSettings" data-meshtastic-only>Edit LoRa settings</button>
+      <button type="button" data-settings-editor="meshtasticDeviceSettings" data-meshtastic-only>Edit role and rebroadcast</button>
+    </div>
     <div class="radio-settings-fields"></div>
     <p class="radio-settings-note muted"></p>
   </article>
@@ -1316,6 +1357,7 @@ function form(){
 }
 function tab(group){
   selected=group;
+  updateEditableSettings();
   for(const b of $('tabs').children) b.setAttribute('aria-pressed',String(b.textContent===group));
   $('overview').hidden=group!=='Overview';
   $('controls').style.display=['Overview','Messages','Channels','Nearby nodes','Operator Mode'].includes(group)?'none':'grid';
@@ -1344,7 +1386,7 @@ function tab(group){
   if(!$('loraSettings').hidden)showLoRaSettings();
   if(!$('meshtasticDeviceSettings').hidden)showMeshtasticDeviceSettings();
   if(group==='Settings')refreshFleetSettings();
-  $('section').textContent=group==='Settings'?'Edit settings':group;
+  $('section').textContent=group==='Settings'?'Radio commands':group;
   $('command').replaceChildren(...commands.filter(c=>c.group===group).map(c=>new Option(c.label,c.id)));
   form();
 }
@@ -1765,13 +1807,16 @@ $('streetMap').onchange=()=>{
 function otherRadio(){
   return profiles.length===2?profiles.find(profile=>profile.id!==activeRadio):undefined;
 }
-function connectionState(id){
+function connectionState(id,showTransport=false){
   if(!id)return {label:'No radio selected',tone:'neutral'};
   if(disconnectingRadios.has(id))return {label:'Disconnecting',tone:'warning'};
   if(radioPaused(id))return {label:'Paused',tone:'warning'};
   if(reconnectingRadios.has(id))return {label:'Reconnecting',tone:'warning'};
   const connected=radioConnections.get(id);
-  if(connected===true)return {label:'Connected',tone:'good'};
+  if(connected===true){
+    const transport=showTransport?{ble:'BT',usb:'USB'}[id.split(':')[1]]:null;
+    return {label:transport?'Connected via '+transport:'Connected',tone:'good'};
+  }
   if(overviewReads.has(id))return {label:'Connecting',tone:'warning'};
   if(connected===false)return {label:'Disconnected',tone:'bad'};
   return {label:'Status unknown',tone:'neutral'};
@@ -1808,7 +1853,7 @@ function overviewProfiles(){
 const fleetSettingsCache=new Map(),fleetSettingsReads=new Map(),fleetSettingsPanels=new Map();
 function canReadFleetSettings(id){
   return radioConnections.get(id)!==false&&!radioPaused(id)&&!reconnectingRadios.has(id)&&!operatorIsWorking(id)
-    &&!meshtasticDeviceRequests.has(radioEndpoint(id))
+    &&!meshtasticDeviceRequests.has(radioEndpoint(id))&&!editableSettingsRequests.has(radioEndpoint(id))
     &&(id!==activeRadio||!loraWorking&&(!(busy||chatBusy)||automaticRadioRead));
 }
 function renderSettingSections(container,sections){
@@ -1828,11 +1873,23 @@ function renderSettingSections(container,sections){
   }
   container.replaceChildren(...contents);
 }
+async function openFleetSettingsEditor(id,editor){
+  if(id!==activeRadio){
+    if(busy||chatBusy||pendingChannelChange)return;
+    await selectRadio(id);
+  }
+  if(id!==activeRadio||selected!=='Settings'||editor.hidden)return;
+  editor.focus({preventScroll:true});
+  editor.scrollIntoView({block:'start'});
+  if(editor.id==='editableSettings'&&!editableSettingsState.sections)loadEditableSettings('');
+}
 function renderFleetSettings(){
   if(selected!=='Settings')return;
+  updateEditableSettings();
   const list=$('radioSettingsPanels'),endpoints=overviewProfiles();
   const editTarget=radioName();
   $('settingsEditTarget').textContent=activeRadio?'Selected radio · '+editTarget:'';
+  $('loraTarget').textContent=editTarget;
   $('meshtasticDeviceTarget').textContent=editTarget;
   for(const [endpoint,panel] of fleetSettingsPanels){
     if(endpoints.has(endpoint))continue;
@@ -1844,7 +1901,8 @@ function renderFleetSettings(){
     if(!fleetSettingsPanels.has(endpoint)){
       const card=$('radioSettingsTemplate').content.firstElementChild.cloneNode(true);
       fleetSettingsPanels.set(endpoint,{card,name:card.querySelector('h3'),status:card.querySelector('.status'),
-        meta:card.querySelector('.radio-settings-meta'),note:card.querySelector('.radio-settings-note'),fields:card.querySelector('.radio-settings-fields')});
+        meta:card.querySelector('.radio-settings-meta'),note:card.querySelector('.radio-settings-note'),fields:card.querySelector('.radio-settings-fields'),
+        actions:card.querySelector('.radio-settings-actions')});
     }
     const panel=fleetSettingsPanels.get(endpoint),cached=fleetSettingsCache.get(endpoint);
     const {sections,checkedAt,error}=cached?.id===id?cached:{};
@@ -1852,6 +1910,10 @@ function renderFleetSettings(){
     panel.name.textContent=radioName(id);
     setIndicator(panel.status,state.label,state.tone);
     const protocol=id.startsWith('meshcore:')?'MeshCore':'Meshtastic';
+    for(const button of panel.actions.children){
+      button.hidden=protocol!=='Meshtastic'&&button.hasAttribute('data-meshtastic-only');
+      button.onclick=()=>openFleetSettingsEditor(id,$(button.dataset.settingsEditor));
+    }
     panel.meta.textContent=[protocol,checkedAt?'Last read '+checkedAt.toLocaleTimeString():null].filter(Boolean).join(' · ');
     const disconnected=radioConnections.get(id)===false;
     const offline=disconnected||radioPaused(id)||reconnectingRadios.has(id);
@@ -1962,7 +2024,7 @@ function overviewPanel(){
 }
 function updateOverviewPanel(panel){
   const {id}=panel,snapshot=overviewByRadio.get(id)??null,meshcore=id.startsWith('meshcore:');
-  const {label,tone}=connectionState(id);
+  const {label,tone}=connectionState(id,true);
   const name=radioName(id),device=snapshot?.data.send_device_query?.data;
   const firmware=device?.ver??device?.firmware_version;
   const protocol=[meshcore?'MeshCore':'Meshtastic',id.includes(':usb:')?'USB serial':'Bluetooth',
@@ -2015,7 +2077,7 @@ function renderAllRadiosOverview(){
 }
 function updateRadioTools(){
   const title=$('node'),activeName=activeRadio?radioName():'Select a radio';
-  const state=connectionState(activeRadio);
+  const state=connectionState(activeRadio,true);
   if(title.textContent!==activeName)title.textContent=activeName;
   setIndicator($('status'),state.label,state.tone);
   $('consoleHead').dataset.tone=state.tone;
@@ -2037,7 +2099,7 @@ function updateRadioTools(){
   button.hidden=!other;
   if(!other)return;
   $('switchRadioName').textContent='Switch to '+radioName(other.id);
-  const otherState=connectionState(other.id);
+  const otherState=connectionState(other.id,true);
   const unread=unreadByRadio.get(other.id)??readInbox(other.id).unread??0;
   setIndicator($('switchRadioStatus'),[otherState.label,unread?unread+' new':''].filter(Boolean).join(' · '),otherState.tone);
   const snapshot=overviewByRadio.get(other.id),inboxCheck=inboxChecks.get(other.id);
@@ -2080,7 +2142,7 @@ async function refreshRadioStatuses(){
   }finally{radioStatusPolling=false;}
 }
 function readOverview(id,{background=false,resume=false}={}){
-  if(background&&meshtasticDeviceRequests.has(radioEndpoint(id)))return Promise.resolve(null);
+  if(background&&(meshtasticDeviceRequests.has(radioEndpoint(id))||editableSettingsRequests.has(radioEndpoint(id))))return Promise.resolve(null);
   const pending=overviewReads.get(id);
   if(pending){
     if(!resume||pending.resume)return pending.read;
@@ -2707,9 +2769,218 @@ $('libraryAddForm').onsubmit=event=>{
     return library;
   },library=>name+(library.imported===0?' is already saved in the library.':' saved to the library.'),'Saving channel…');
 };
+const editableSettingsRequests=new Map(),editableForm=$('editableSettingsForm');
+const editableSection=$('editableSettingsSection'),editableFields=$('editableSettingsFields');
+let editableSettingsState={radio:'',section:'',sections:null,fields:[]};
+function clearEditableFields(state){
+  state.revision=null;
+  state.label='';
+  state.confirmation='';
+  state.fields=[];
+  editableFields.replaceChildren();
+  editableForm.hidden=true;
+}
+function updateEditableSettings(){
+  const visible=selected==='Settings',radio=visible?activeRadio:'';
+  $('editableSettings').hidden=!visible;
+  if(radio!==editableSettingsState.radio){
+    editableSettingsState={radio,section:'',sections:null,fields:[]};
+    clearEditableFields(editableSettingsState);
+    editableSection.replaceChildren();
+    $('editableSettingsDescription').textContent='';
+  }
+  if(!visible)return;
+  const state=editableSettingsState,pending=editableSettingsRequests.get(radioEndpoint(radio));
+  const paused=radioPaused(radio),reconnecting=reconnectingRadios.has(radio);
+  const unavailable=!radio||pending||paused||reconnecting;
+  $('editableSettingsTarget').textContent=radio?radioName(radio):'Select a radio to edit its settings.';
+  $('findEditableSettings').disabled=Boolean(unavailable);
+  $('findEditableSettings').textContent=state.sections?'Refresh setting categories':'Find editable settings';
+  $('editableSettingsPicker').hidden=!state.sections?.length;
+  editableSection.disabled=Boolean(unavailable);
+  $('readEditableSettings').disabled=Boolean(unavailable||!state.section);
+  editableFields.disabled=Boolean(unavailable||radioConnections.get(radio)===false||!state.revision);
+  const status=$('editableSettingsStatus');
+  status.textContent=pending||(paused?'Connect this radio to edit settings.':
+    reconnecting?'Waiting for the radio to reconnect.':state.notice||'');
+  status.className=!unavailable&&state.error?'error':'muted';
+  status.dataset.tone=!unavailable&&state.warning?'warning':'neutral';
+  updateEditableSave();
+}
+function editableField(entry,index){
+  const row=document.createElement('div'),label=document.createElement('label');
+  label.textContent=entry.label;
+  const type=entry.type;
+  const choices=type==='boolean'?[{value:true,label:'On'},{value:false,label:'Off'}]:entry.options;
+  let control;
+  if(entry.secret){
+    control=document.createElement('input');
+    control.type='password';
+    control.autocomplete='new-password';
+    control.placeholder='Enter a replacement';
+    if(type==='integer')control.inputMode='numeric';
+  }else if(type==='boolean'||type==='select'){
+    control=document.createElement('select');
+    const options=choices||[];
+    const current=options.findIndex(option=>option.value===entry.value);
+    if(current===-1)control.add(new Option(entry.value==null?'Choose a value':'Current value ('+entry.value+')',''));
+    options.forEach((option,i)=>control.add(new Option(option.label,String(i))));
+    control.value=current===-1?'':String(current);
+  }else if(type==='json'){
+    control=document.createElement('textarea');
+    control.value=entry.value==null?'':JSON.stringify(entry.value,null,2);
+    control.rows=3;
+  }else{
+    control=document.createElement('input');
+    control.type=type==='integer'||type==='number'?'number':'text';
+    if(control.type==='number')control.step=entry.step??(type==='integer'?'1':'any');
+    control.value=entry.value??'';
+    if(entry.value==null)control.placeholder='Not reported';
+  }
+  if(Number.isInteger(entry.maxLength)&&entry.maxLength>0)control.maxLength=entry.maxLength;
+  control.disabled=Boolean(entry.readonly);
+  label.append(control);
+  row.append(label);
+  const hint=[entry.help,entry.readonly?'Read only.':entry.secret?'Leave blank to keep the existing value.':''].filter(Boolean).join(' ');
+  if(hint){
+    const help=document.createElement('small');
+    help.id='editableFieldHelp'+index;
+    help.textContent=hint;
+    control.setAttribute('aria-describedby',help.id);
+    row.append(help);
+  }
+  return {entry,row,control,type,choices,initial:control.value};
+}
+function editableValue({control,type,choices,entry}){
+  if(type==='select'||type==='boolean')return choices[Number(control.value)].value;
+  if(type==='json'){
+    try{return JSON.parse(control.value);}
+    catch{throw Error('Enter a valid JSON value.');}
+  }
+  if(type==='integer'||type==='number'){
+    const value=entry.secret&&control.value.trim()?Number(control.value):control.valueAsNumber;
+    if(!Number.isFinite(value))throw Error('Enter a number.');
+    if(type==='integer'&&!Number.isSafeInteger(value))throw Error('Enter a whole number.');
+    if(entry.min!=null&&value<entry.min)throw Error('Enter '+entry.min+' or greater.');
+    if(entry.max!=null&&value>entry.max)throw Error('Enter '+entry.max+' or less.');
+    return value;
+  }
+  return control.value;
+}
+function editableDraft(){
+  let dirty=false;
+  const changes=[];
+  for(const field of editableSettingsState.fields){
+    const {control,entry,initial}=field;
+    control.setCustomValidity('');
+    if(control.disabled||control.value===initial&&!control.validity.badInput)continue;
+    dirty=true;
+    try{changes.push([entry,editableValue(field)]);}
+    catch(error){control.setCustomValidity(error.message);}
+  }
+  return {changes,dirty};
+}
+function updateEditableSave(){
+  $('saveEditableSettings').disabled=editableFields.disabled||!editableDraft().dirty;
+}
+function fillEditableSettings(state,result,section){
+  if(!section){
+    if(!Array.isArray(result.sections))throw Error('The radio did not return editable setting categories.');
+    state.sections=result.sections;
+    state.section='';
+    editableSection.replaceChildren(new Option('Choose a category',''),
+      ...state.sections.map(({id,label})=>new Option(label,id)));
+    $('editableSettingsDescription').textContent='';
+    return;
+  }
+  if(result.section!==section||typeof result.revision!=='string'||!Array.isArray(result.fields)){
+    throw Error('The radio did not return this settings section.');
+  }
+  state.revision=result.revision;
+  state.label=result.label||'';
+  state.confirmation=result.confirmation||'';
+  state.fields=result.fields.map(editableField);
+  editableFields.replaceChildren(...state.fields.map(({row})=>row));
+  editableForm.hidden=!state.fields.length;
+  const category=state.sections.find(({id})=>id===section);
+  $('editableSettingsDescription').textContent=[result.description||category?.description,result.hint].filter(Boolean).join(' ');
+}
+async function loadEditableSettings(section,changes){
+  const state=editableSettingsState,radio=state.radio,endpoint=radioEndpoint(radio),saving=Boolean(changes);
+  if(!radio||radio!==activeRadio||radioPaused(radio)||reconnectingRadios.has(radio)||editableSettingsRequests.has(endpoint))return;
+  const args=section?{section}:{};
+  if(saving)Object.assign(args,{revision:state.revision,changes});
+  clearEditableFields(state);
+  editableSettingsRequests.set(endpoint,saving?'Saving and reading back settings…':section?'Reading settings…':'Finding setting categories…');
+  updateEditableSettings();
+  let saved=false;
+  try{
+    const action=saving?'set_editable_settings':'get_editable_settings';
+    const result=await api('/api/action',{action,args,confirm:saving},radio);
+    saved=saving;
+    if(state!==editableSettingsState)return;
+    fillEditableSettings(state,result,section);
+    state.notice=result.warning||result.notice||(saving?'Settings read back from the radio.':
+      section&&!state.fields.length?'This radio reported no settings in this section.':
+      !section&&!state.sections.length?'This radio reported no editable settings.':'');
+    state.error=false;
+    state.warning=Boolean(result.warning);
+  }catch(error){
+    if(state!==editableSettingsState)return;
+    state.notice=error.message+(saving?' Read this section before trying another save.':'');
+    state.error=true;
+    state.warning=false;
+  }finally{
+    editableSettingsRequests.delete(endpoint);
+    updateEditableSettings();
+    if(section)status(radio).catch(()=>{});
+    if(saved){
+      readFleetSettings(radio,{afterPending:true});
+      if(section==='identity'||section==='owner')readOverview(radio,{background:true}).catch(()=>{});
+      if(radio===activeRadio&&selected==='Settings'&&radio.startsWith('meshtastic:')){
+        if(section==='lora')runLoRaSettings('get_lora_settings',{},true);
+        if(section==='device')runMeshtasticDeviceSettings(radio,{}, {background:true});
+      }
+    }
+  }
+}
+$('findEditableSettings').onclick=()=>{
+  editableSettingsState.section='';
+  editableSection.value='';
+  $('editableSettingsDescription').textContent='';
+  loadEditableSettings('');
+};
+editableSection.onchange=()=>{
+  const state=editableSettingsState;
+  state.section=editableSection.value;
+  const section=state.sections.find(({id})=>id===state.section);
+  $('editableSettingsDescription').textContent=section?.description||'';
+  clearEditableFields(state);
+  state.notice='';
+  state.error=false;
+  state.warning=false;
+  if(section)loadEditableSettings(section.id);
+  else updateEditableSettings();
+};
+$('readEditableSettings').onclick=()=>loadEditableSettings(editableSettingsState.section);
+editableForm.oninput=updateEditableSave;
+editableForm.onsubmit=event=>{
+  event.preventDefault();
+  const state=editableSettingsState;
+  if($('saveEditableSettings').disabled||state.radio!==activeRadio||!state.revision)return;
+  const {changes}=editableDraft();
+  if(!changes.length||!editableForm.reportValidity())return;
+  const section=state.sections.find(({id})=>id===state.section);
+  const labels=changes.map(([field])=>field.label).join('\n');
+  const warnings=new Set([state.confirmation,section.confirmation,...changes.map(([field])=>field.confirmation)].filter(Boolean));
+  const message=['Save '+(state.label||section.label)+' to '+radioName(state.radio)+'?',labels,...warnings].join('\n\n');
+  if(!window.confirm(message))return;
+  loadEditableSettings(section.id,Object.fromEntries(changes.map(([field,value])=>[field.id,value])));
+};
 let loraEditorRadio='',loraBaseline=null,loraWorking=false;
 const loraForm=$('loraForm');
-const loraControls=['loraRegion','loraPreset','loraSlot','loraClearFixed'];
+const loraHopLimit=$('loraHopLimit'),loraTxEnabled=$('loraTxEnabled'),loraTxPower=$('loraTxPower');
+const loraControls=[$('loraRegion'),$('loraPreset'),$('loraSlot'),$('loraClearFixed'),loraHopLimit,loraTxEnabled,loraTxPower];
 function loraNotice(message,error=false){
   $('loraStatus').textContent=message;
   $('loraStatus').className=error?'error':'muted';
@@ -2719,30 +2990,39 @@ function loraDraft(){
     region:Number($('loraRegion').value),
     preset:$('loraPreset').value==='custom'?null:Number($('loraPreset').value),
     frequency_slot:$('loraSlot').valueAsNumber,
-    clear_frequency_override:$('loraClearFixed').checked
+    clear_frequency_override:$('loraClearFixed').checked,
+    hop_limit:loraHopLimit.valueAsNumber,
+    tx_enabled:loraTxEnabled.value==='on',
+    tx_power:loraTxPower.valueAsNumber
   };
 }
 function updateLoRaEditor(){
   const current=loraBaseline?.settings,draft=loraDraft();
   const override=Boolean(current?.frequency_override);
   const custom=draft.preset===null;
+  const wrongRadio=loraEditorRadio!==activeRadio;
   $('readLoraSettings').disabled=loraWorking;
-  for(const id of loraControls)$(id).disabled=loraWorking||!current;
+  for(const control of loraControls)control.disabled=loraWorking||wrongRadio||!current;
   $('loraFixed').hidden=!override;
   $('loraCustom').hidden=!current||!custom;
-  $('loraSlot').disabled=loraWorking||!current||(override&&!draft.clear_frequency_override);
-  const dirty=current&&(current.region!==draft.region||current.preset!==draft.preset
-    ||current.frequency_slot!==draft.frequency_slot||draft.clear_frequency_override);
+  if(override&&!draft.clear_frequency_override)$('loraSlot').disabled=true;
+  loraHopLimit.setCustomValidity(draft.hop_limit!==current?.hop_limit&&(draft.hop_limit<0||draft.hop_limit>7)
+    ?'Enter a hop limit from 0 to 7.':'');
+  loraTxPower.setCustomValidity(draft.tx_power!==current?.tx_power&&(draft.tx_power<0||draft.tx_power>36)
+    ?'Enter transmit power from 0 to 36 dBm.':'');
+  const dirty=current&&(draft.clear_frequency_override||Object.keys(draft).some(field=>
+    field!=='clear_frequency_override'&&current[field]!==draft[field]));
   const fixedConflict=override&&!draft.clear_frequency_override&&current.region!==draft.region;
   $('loraFixedHint').classList.toggle('error',fixedConflict);
   if(override)$('loraFixedHint').textContent=fixedConflict
     ?'Clear the fixed frequency before changing the region.'
     :'The current fixed frequency ('+current.frequency_override+' MHz) takes priority over the slot.';
-  $('saveLoraSettings').disabled=loraWorking||!dirty||fixedConflict||!loraForm.checkValidity();
+  $('saveLoraSettings').disabled=loraWorking||wrongRadio||radioPaused(activeRadio)||!dirty||fixedConflict||!loraForm.checkValidity();
 }
 function fillLoRaEditor(result){
   const settings=result?.settings;
-  if(!settings||typeof result.revision!=='string'||!Array.isArray(result.regions)||!Array.isArray(result.presets)){
+  if(!settings||typeof result.revision!=='string'||!Array.isArray(result.regions)||!Array.isArray(result.presets)
+    ||!Number.isInteger(settings.hop_limit)||typeof settings.tx_enabled!=='boolean'||!Number.isInteger(settings.tx_power)){
     throw Error('This running dashboard does not support Meshtastic LoRa settings. Open the updated dashboard.');
   }
   const options=(items,label)=>items.map(({name,value})=>new Option(label(name),String(value)));
@@ -2758,6 +3038,9 @@ function fillLoRaEditor(result){
   preset.value=settings.preset===null?'custom':String(settings.preset);
   $('loraSlot').value=String(settings.frequency_slot);
   $('loraClearFixed').checked=false;
+  loraHopLimit.value=String(settings.hop_limit);
+  loraTxEnabled.value=settings.tx_enabled?'on':'off';
+  loraTxPower.value=String(settings.tx_power);
   $('loraCustom').textContent='Current custom settings · '+settings.bandwidth+' kHz bandwidth · spreading factor '+settings.spread_factor+' · coding rate '+settings.coding_rate;
   loraBaseline=result;
   loraForm.hidden=false;
@@ -2778,7 +3061,7 @@ async function runLoRaSettings(action,args={},background=false){
     }
     if(id===activeRadio&&id===loraEditorRadio){
       fillLoRaEditor(result);
-      loraNotice(writing?'Saved and verified on the radio.':'');
+      loraNotice(result.warning||(writing?'Saved and verified on the radio.':''),Boolean(result.warning));
     }
     pausedRadios.delete(id);
     manuallyDisconnectedRadios.delete(id);
@@ -2804,10 +3087,13 @@ async function runLoRaSettings(action,args={},background=false){
   }
 }
 function showLoRaSettings(){
-  if(loraWorking||(loraEditorRadio===activeRadio&&loraBaseline))return;
-  loraEditorRadio=activeRadio;
-  loraBaseline=null;
-  loraForm.hidden=true;
+  if(loraEditorRadio!==activeRadio){
+    loraEditorRadio=activeRadio;
+    loraBaseline=null;
+    loraForm.hidden=true;
+    loraNotice('');
+  }
+  if(loraWorking||loraBaseline)return;
   if(radioPaused(activeRadio)){
     loraNotice('Connect this radio to read its settings.');
     return;
@@ -2818,13 +3104,28 @@ $('readLoraSettings').onclick=()=>runLoRaSettings('get_lora_settings');
 loraForm.oninput=updateLoRaEditor;
 loraForm.onsubmit=event=>{
   event.preventDefault();
-  if(!loraBaseline||$('saveLoraSettings').disabled)return;
-  const slot=$('loraSlot').value==='0'?'Automatic':$('loraSlot').value;
-  const region=$('loraRegion').selectedOptions[0].text;
-  const preset=$('loraPreset').selectedOptions[0].text;
-  const change=[region,preset,'Frequency slot '+slot].join(' · ');
-  if(!window.confirm('Save these LoRa settings to '+radioName()+'?\n\n'+change+'\n\nChanging these settings can move the radio to a different mesh.'))return;
-  runLoRaSettings('set_lora_settings',{...loraDraft(),revision:loraBaseline.revision});
+  if(!loraBaseline||loraEditorRadio!==activeRadio||$('saveLoraSettings').disabled)return;
+  const draft=loraDraft(),current=loraBaseline.settings;
+  const meshChanges=[
+    [draft.region!==current.region,'Region · '+$('loraRegion').selectedOptions[0].text],
+    [draft.preset!==current.preset,'Modem preset · '+$('loraPreset').selectedOptions[0].text],
+    [draft.frequency_slot!==current.frequency_slot,'Frequency slot · '+(draft.frequency_slot||'Automatic')],
+    [draft.clear_frequency_override,'Clear fixed frequency']
+  ].filter(([changed])=>changed).map(([,label])=>label);
+  const transmitChanges=[
+    ['hop_limit','Hop limit · '+draft.hop_limit],
+    ['tx_enabled','Transmit enabled · '+(draft.tx_enabled?'On':'Off')],
+    ['tx_power','Transmit power · '+(draft.tx_power===0?'Automatic':draft.tx_power+' dBm')]
+  ];
+  const changes=[...meshChanges],args={...draft,revision:loraBaseline.revision};
+  for(const [field,label] of transmitChanges){
+    if(draft[field]===current[field])delete args[field];
+    else changes.push(label);
+  }
+  if(meshChanges.length)changes.push('These changes can move the radio to a different mesh.');
+  if(args.tx_enabled===false)changes.push('This radio will stop transmitting over LoRa.');
+  if(!window.confirm('Save these LoRa settings to '+radioName()+'?\n\n'+changes.join('\n')))return;
+  runLoRaSettings('set_lora_settings',args);
 };
 const meshtasticDeviceEditors=new Map(),meshtasticDeviceRequests=new Set();
 const meshDeviceForm=$('meshtasticDeviceForm'),meshDeviceRole=$('meshtasticRole'),meshDeviceMode=$('meshtasticRebroadcastMode');
@@ -4402,8 +4703,12 @@ async function selectRadio(id){
   $('switchRadio').disabled=true;
   activeRadio=id;
   if(selected==='Settings'){
-    $('meshtasticDeviceSettings').hidden=!id.startsWith('meshtastic:');
-    showMeshtasticDeviceSettings();
+    const meshtastic=id.startsWith('meshtastic:');
+    $('loraSettings').hidden=$('meshtasticDeviceSettings').hidden=!meshtastic;
+    if(meshtastic){
+      showLoRaSettings();
+      showMeshtasticDeviceSettings();
+    }
   }
   renderRadioResponse();
   $('radioPicker').value=id;

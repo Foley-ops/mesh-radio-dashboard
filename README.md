@@ -213,19 +213,32 @@ dashboard database and its update backups, in the data folder listed under
 
 Open **Settings** to see current settings for each connected radio. The
 dashboard shows the settings each firmware reports and labels unavailable
-or older readings. Select a radio in the picker to edit its settings.
+or older readings.
 
-### Set the Meshtastic modem preset
+Click **Edit radio settings** on a radio's card and choose a **Setting
+category**. The editor uses that radio's firmware and available
+configuration to decide which controls to show. Change the values you
+need, click **Save settings**, and confirm the radio name and fields in
+the prompt. Settings read back from the radio appear in the editor. If
+the firmware only acknowledges a write, the editor identifies it as
+acknowledged. **Read this section** reloads the radio's current settings.
 
-Select a Meshtastic radio and open **Settings**. The **Meshtastic LoRa
-settings** panel reads the radio's region, modem preset, and frequency
-slot. Pick the settings used by your local mesh. A frequency slot of
-`0` lets the radio choose the slot automatically. Frequency slots are
-separate from the messaging slots listed in **Channels**.
+Some controls depend on the radio's firmware version, hardware, and
+USB or Bluetooth connection. For MeshCore, this editor uses Companion
+firmware. Manage messaging channel slots in **Channels**.
+
+### Change Meshtastic LoRa settings
+
+Open **Settings**, then click **Edit LoRa settings** on the card for the
+radio you want to change. The editor reads the region, modem preset,
+frequency slot, hop limit, transmit enabled setting, and transmit power.
+Use frequency slot `0` to let the radio choose. Frequency slots are
+separate from the messaging slots listed in **Channels**. Set transmit
+power to `0` to use the radio's automatic power setting.
 
 Click **Save LoRa settings** and confirm the change. The dashboard reads
-the settings back from the radio and reports whether the change was
-verified. The same settings apply across that radio's messaging channels.
+the settings back and shows the reported values if the radio adjusts
+them. The same settings apply across that radio's messaging channels.
 
 ### Change the Meshtastic device role and rebroadcast mode
 

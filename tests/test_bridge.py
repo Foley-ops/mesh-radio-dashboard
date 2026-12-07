@@ -25,7 +25,7 @@ import meshtastic_radio
 from dashboard_store import DashboardStore
 from dashboard_updates import UpdateManager
 from meshcore.events import Event, EventType
-from meshtastic.protobuf import localonly_pb2
+from meshtastic.protobuf import config_pb2, localonly_pb2
 from test_meshtastic import device_config, meshtastic_device
 
 HOST = f"127.0.0.1:{bridge.PORT}"
@@ -225,11 +225,14 @@ class HttpTest(unittest.TestCase):
 
         headers = {"Content-Type": "application/json", "X-Mesh-Token": TOKEN}
         changes = [("set_lora_settings", "meshtastic:usb:/dev/ttyACM0"),
+                   ("set_editable_settings", "meshtastic:usb:COM4"),
+                   ("set_editable_settings", "meshcore:usb:COM4"),
                    ("load_library_channel", "meshcore:usb:COM4"),
                    ("unload_library_channel", "meshtastic:ble:AA:BB:CC:DD:EE:FF"),
                    ("send_chan_msg", "meshcore:usb:COM4"), ("get_msg", "meshtastic:usb:COM4"),
                    ("scan_nodes", "meshcore:usb:COM4")]
         reads = [("get_lora_settings", "meshtastic:usb:/dev/ttyACM0"), ("scan_channel_library", "meshcore:usb:COM4"),
+                 ("get_editable_settings", "meshtastic:usb:COM4"), ("get_editable_settings", "meshcore:usb:COM4"),
                  ("get_channel", "meshtastic:usb:COM4")]
         with mock.patch.object(bridge, "execute", execute):
             for action, radio in changes:
@@ -912,6 +915,73 @@ class TransportWordingTest(unittest.TestCase):
                 self.assertRaises(RuntimeError) as caught:
             asyncio.run(bridge.meshtastic_lora_settings(bridge.profile(radio), "get_lora_settings", {}))
         return str(caught.exception)
+
+
+class EditableSettingsBridgeTest(unittest.TestCase):
+    def test_reconnect_verifies_an_attempted_save_without_resending(self):
+        key = bridge.profile("meshtastic:ble:AA:BB:CC:DD:EE:FF")
+        original, reconnected, pending = object(), object(), object()
+        reply = {"section": "display", "fields": [], "revision": "verified"}
+        interrupted = bridge.EditableSettingsReadError("Link interrupted", pending=pending)
+        with mock.patch.object(bridge, "connect", return_value=original), \
+                mock.patch.object(bridge, "reconnect_meshtastic_config", return_value=reconnected), \
+                mock.patch.object(bridge, "editable_settings", side_effect=interrupted) as save, \
+                mock.patch.object(bridge, "finish_editable_settings", return_value=reply) as verify:
+            result = asyncio.run(bridge.editable_radio_settings(key, "set_editable_settings", {
+                "section": "display", "revision": "snapshot", "changes": {"screen_on_secs": 30},
+            }))
+        self.assertEqual(result, reply)
+        save.assert_called_once_with(original, section="display", revision="snapshot", changes={"screen_on_secs": 30})
+        verify.assert_called_once_with(reconnected, pending, from_handshake=True)
+
+    def test_cancelled_save_holds_the_endpoint_until_verification_finishes(self):
+        async def scenario():
+            key = bridge.profile("meshcore:usb:COM4")
+            started, finish = asyncio.Event(), asyncio.Event()
+
+            async def save(*args, **kwargs):
+                started.set()
+                await finish.wait()
+
+            with mock.patch.object(bridge, "locks", {}), \
+                    mock.patch.object(bridge, "dashboard", None), \
+                    mock.patch.object(bridge, "connect", return_value=SimpleNamespace(commands=object())), \
+                    mock.patch.object(bridge, "write_meshcore_editor", side_effect=save):
+                task = asyncio.create_task(bridge.execute(key, "set_editable_settings", {
+                    "section": "device", "revision": "snapshot", "changes": {"name": "Desk"},
+                }))
+                await asyncio.wait_for(started.wait(), 2)
+                try:
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    self.assertTrue(bridge.locks[key[1:]].locked())
+                finally:
+                    finish.set()
+                    await asyncio.gather(task, return_exceptions=True)
+                self.assertFalse(bridge.locks[key[1:]].locked())
+
+        asyncio.run(scenario())
+
+
+class LoRaSettingsBridgeTest(unittest.TestCase):
+    def test_firmware_adjustment_returns_read_back_values_with_a_warning(self):
+        key = bridge.profile("meshtastic:usb:COM4")
+        lora_type = config_pb2.Config.LoRaConfig
+        requested = lora_type(hop_limit=0, tx_enabled=False, tx_power=0)
+        reported = lora_type(hop_limit=3, tx_enabled=True, tx_power=22)
+        device = SimpleNamespace(
+            write_lora_settings=mock.Mock(return_value=(bridge.lora_config_view(requested), True)),
+            read_lora_settings=mock.Mock(return_value=reported),
+        )
+        with mock.patch.object(bridge, "connect", return_value=device), mock.patch.object(bridge.asyncio, "sleep"):
+            reply = asyncio.run(bridge.meshtastic_lora_settings(
+                key, "set_lora_settings", {"hop_limit": 0, "tx_enabled": False, "tx_power": 0},
+            ))
+        self.assertEqual(reply["settings"], bridge.lora_config_view(reported)["settings"])
+        for setting in ("hop limit", "transmit enabled", "transmit power"):
+            self.assertIn(setting, reply["warning"])
+        device.write_lora_settings.assert_called_once()
+        self.assertEqual(device.read_lora_settings.call_count, 2)
 
 
 class DeviceSettingsBridgeTest(unittest.TestCase):

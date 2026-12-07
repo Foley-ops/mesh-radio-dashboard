@@ -68,7 +68,7 @@ RUNTIME_PRUNE = (
 COMMON_FILES = (
     "LICENSE", "README.md", "VERSION", "bridge.py", "build_release.py", "channel_library.py",
     "dashboard_launcher.py", "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py",
-    "index.html", "meshcore_ble.py", "meshcore_contacts.py", "meshtastic_radio.py", "requirements.in", "requirements.txt",
+    "index.html", "meshcore_ble.py", "meshcore_contacts.py", "meshcore_settings.py", "meshtastic_radio.py", "meshtastic_settings.py", "requirements.in", "requirements.txt",
     "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "vendor/leaflet/LICENSE",
 )
 LAUNCHERS = {

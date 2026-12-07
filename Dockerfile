@@ -21,7 +21,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: --no-deps -r requirements.txt
 COPY LICENSE README.md VERSION index.html bridge.py channel_library.py dashboard_launcher.py \
      dashboard_platform.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshcore_contacts.py \
-     meshtastic_radio.py ./
+     meshcore_settings.py meshtastic_radio.py meshtastic_settings.py ./
 COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE ./vendor/leaflet/
 
 RUN groupadd --system --gid 10001 mesh \

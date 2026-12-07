@@ -162,6 +162,9 @@ def lora_config_view(config):
             "preset": config.modem_preset if config.use_preset else None,
             "frequency_slot": config.channel_num,
             "frequency_override": config.override_frequency,
+            "hop_limit": config.hop_limit,
+            "tx_enabled": config.tx_enabled,
+            "tx_power": config.tx_power,
             "bandwidth": config.bandwidth,
             "spread_factor": config.spread_factor,
             "coding_rate": config.coding_rate,
@@ -428,6 +431,7 @@ class _PendingText:
 
 class MeshtasticRadio:
     def __init__(self, transport, address, on_message=None, *, messages=None):
+        self.transport, self.address = transport, address
         self.messages = Queue() if messages is None else messages
         self.on_message = on_message
         self.interface = None
@@ -601,7 +605,8 @@ class MeshtasticRadio:
     def just_connected_lora_settings(self):
         return self.just_connected_config("lora", "LoRa")
 
-    def write_lora_settings(self, region, preset, frequency_slot, clear_frequency_override, revision):
+    def write_lora_settings(self, region, preset, frequency_slot, clear_frequency_override, revision,
+                            *, hop_limit=None, tx_enabled=None, tx_power=None):
         current = self.read_lora_settings()
         before = lora_config_view(current)
         if revision != before["revision"]:
@@ -621,11 +626,23 @@ class MeshtasticRadio:
         if (current.override_frequency and not clear_frequency_override
                 and (region != current.region or frequency_slot != current.channel_num)):
             raise ValueError("Clear the fixed frequency override before changing the region or slot.")
+        hop_limit = current.hop_limit if hop_limit is None else hop_limit
+        tx_enabled = current.tx_enabled if tx_enabled is None else tx_enabled
+        tx_power = current.tx_power if tx_power is None else tx_power
+        if type(hop_limit) is not int or (hop_limit != current.hop_limit and not 0 <= hop_limit <= 7):
+            raise ValueError("Enter a whole hop limit from 0 to 7.")
+        if type(tx_enabled) is not bool:
+            raise ValueError("Choose whether LoRa transmit is enabled.")
+        if type(tx_power) is not int or (tx_power != current.tx_power and not 0 <= tx_power <= 36):
+            raise ValueError("Enter a whole transmit power from 0 to 36 dBm, or 0 for automatic.")
 
         updated = config_pb2.Config.LoRaConfig()
         updated.CopyFrom(current)
         updated.region = region
         updated.channel_num = frequency_slot
+        updated.hop_limit = hop_limit
+        updated.tx_enabled = tx_enabled
+        updated.tx_power = tx_power
         if preset is not None:
             updated.use_preset = True
             updated.modem_preset = preset
