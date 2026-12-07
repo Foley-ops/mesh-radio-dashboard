@@ -1381,5 +1381,26 @@ class AppStartTest(unittest.TestCase):
         self.assertEqual(device.run("send_appstart")["data"]["region"], "EU_868")
 
 
+class BatteryTest(unittest.TestCase):
+    def battery(self, metrics):
+        device = radio()
+        device.interface.localNode = mock.Mock()
+        device.interface.getMyNodeInfo = lambda: {"deviceMetrics": metrics}
+        return device.run("get_bat")
+
+    def test_level_above_100_means_external_power(self):
+        # The firmware reports a level above 100 while the radio runs on external power.
+        self.assertEqual(self.battery({"batteryLevel": 101, "voltage": 4.98}), {
+            "event": "battery_info",
+            "data": {"level": 4980, "reported_battery_percent": None, "external_power": True}})
+
+    def test_battery_power_is_reported_as_before(self):
+        self.assertEqual(self.battery({"batteryLevel": 87, "voltage": 3.95}), {
+            "event": "battery_info", "data": {"level": 3950, "reported_battery_percent": 87}})
+        # 100 is a full battery, not external power.
+        self.assertEqual(self.battery({"batteryLevel": 100, "voltage": 4.2}), {
+            "event": "battery_info", "data": {"level": 4200, "reported_battery_percent": 100}})
+
+
 if __name__ == "__main__":
     unittest.main()

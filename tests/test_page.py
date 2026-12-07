@@ -329,5 +329,80 @@ class RemoteStatusPageTest(unittest.TestCase):
                                                      "own": "90 s"})
 
 
+class ExternalPowerPageTest(unittest.TestCase):
+    def test_readings_say_external_power_instead_of_a_charge(self):
+        self.assertIn("const batterySource=charge.external?'External power':", function("renderTelemetry"))
+        readings = function("renderRadioReadings")
+        self.assertIn("const entries=id==='get_bat'&&charge.external?[['power_source','External power'],", readings)
+        self.assertIn("...Object.entries(values).filter(([key,value])=>key==='level'&&Number.isFinite(value))]"
+                      ":Object.entries(values);", readings)
+        # Radio Operations and Operator Mode show the power source instead of a dash or "Battery External power".
+        readouts = function("operationsReadouts")
+        self.assertIn("const formatted=external?'External power':tone==='neutral'?'—':", readouts)
+        self.assertIn("if(external&&Number.isFinite(battery.level)&&battery.level>0){", readouts)
+        self.assertIn("setIndicator(badge,label==='Battery'&&snapshot.battery.external?value:labels[label]+' '+value,tone);",
+                      function("updateOperatorReadings"))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_radio_operations_shows_external_power_and_the_voltage(self):
+        code = "\n".join([
+            page_code(r"(?ms)^const operationsReadingStatus=\{.*?^\};"), function("appendOperationsReading"),
+            function("operationsReadouts"),
+            """const element=tag=>({tag,textContent:'',className:'',dataset:{},children:[],
+              append(...items){this.children.push(...items)},
+              replaceChildren(...items){this.textContent='';this.children=items},
+              get firstElementChild(){return this.children[0]},get lastElementChild(){return this.children.at(-1)},
+              insertBefore(item,next){this.children.splice(next?this.children.indexOf(next):this.children.length,0,item)}});
+            const setMetricHelp=(label,key,name)=>{label.textContent=name;};
+            const document={createElement:element},elements={},$=id=>elements[id]??=element('div');
+            const text=node=>typeof node==='string'?node:node.textContent+node.children.map(text).join('');
+            function setIndicator(target,label){target.textContent=label;}
+            const radioName=()=>'Desk',operationsTelemetry={},bluetoothSignals=new Map(),overviewByRadio=new Map();
+            const overviewLoRaReadings=()=>[['Last LoRa RSSI',null,' dBm','neutral'],['Channel use',null,'%','neutral'],
+              ['Last LoRa SNR',null,' dB','neutral']];
+            const formatOverviewReading=(value,unit)=>value+unit;
+            const activeRadio='meshtastic:usb:COM5';
+            const battery=(battery)=>{
+              overviewByRadio.set(activeRadio,{data:{},battery});
+              operationsReadouts();
+              const shown=$('operationsReadouts').children[0].children;
+              return [shown[0].textContent,text(shown[1])];
+            };
+            console.log(JSON.stringify([battery({external:true,level:4200,tone:'neutral',samples:[]}),
+              battery({percent:80,level:3950,tone:'good',samples:[]})]));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), [["Battery", "External power 4.20 V"], ["Battery", "80% Normal"]])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_external_power_skips_the_voltage_estimate(self):
+        code = "\n".join([
+            page_code(r"(?m)^const responseNumbers=.*$"), function("isBatteryVoltage"), function("capacityTone"),
+            function("batteryReading"), function("storageFreePercent"), function("readingTone"),
+            function("channelUseTone"), function("overviewLoRaReadings"), function("formatOverviewReading"),
+            function("overviewUptime"), function("overviewMetrics"),
+            """const read=data=>batteryReading({get_bat:{event:'battery_info',data}});
+            const external=read({level:4100,reported_battery_percent:null,external_power:true});
+            const reported=read({level:3950,reported_battery_percent:80});
+            console.log(JSON.stringify({
+              external,
+              reported,
+              meshcore:read({level:3900}),
+              overview:overviewMetrics({data:{},battery:external},false),
+              overviewOnBattery:overviewMetrics({data:{},battery:reported},false)
+            }));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        # A charging battery's voltage would read as about 90%, so the estimate is skipped on external power.
+        self.assertEqual(json.loads(result.stdout), {
+            "external": {"percent": None, "level": 4100, "external": True, "tone": "neutral", "samples": []},
+            "reported": {"percent": 80, "level": 3950, "tone": "good", "samples": []},
+            "meshcore": {"percent": 75, "level": 3900, "estimated": True, "tone": "good", "samples": [3900]},
+            # The Battery label puts it in the battery column of Radio Operations and in Operator Mode.
+            "overview": [["Battery", "External power", "neutral"], ["Voltage", "4.10 V", "neutral"]],
+            "overviewOnBattery": [["Battery", "80%", "good"], ["Voltage", "3.95 V", "neutral"]],
+        })
+
+
 if __name__ == "__main__":
     unittest.main()
