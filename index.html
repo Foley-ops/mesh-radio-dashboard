@@ -6,7 +6,9 @@
 <style>
 :root{color-scheme:dark;--bg:#0d141b;--surface:#15212b;--line:#2c404e;--accent:#78e3bb;--muted:#a9bdc9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf6fc;font:16px var(--font)}main{max-width:1180px;margin:auto;padding:40px 28px}header,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:26px}.radio-name{font-size:clamp(2.2rem,6vw,4rem);font-weight:700;letter-spacing:-.06em;margin:5px 0}h2{margin:0 0 16px;font-size:1.125rem}.muted,small{color:var(--muted)}button,input,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#101b24;color:inherit}button{cursor:pointer}button:hover:not(:disabled),button:focus-visible{border-color:var(--accent)}button.primary{background:var(--accent);color:#10241c;border-color:transparent;font-weight:650}button:disabled{opacity:.5}.tabs{margin:24px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}.card{padding:clamp(16px,2vw,20px);background:var(--surface);border:1px solid var(--line);border-radius:12px}dl{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.status{padding:8px 12px;border:1px solid var(--line);border-radius:30px}.online{color:var(--accent)}.error{color:var(--bad,#ffaca7)}label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}select{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.9rem;max-height:480px;overflow:auto}#notice{min-height:24px;margin:10px 0 16px}details{margin-top:22px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere}
 #messenger{display:none;grid-template-columns:minmax(190px,280px) minmax(0,1fr);gap:14px}.threads{display:grid;align-content:start;gap:8px;max-height:520px;overflow:auto}.threads button{text-align:left;overflow-wrap:anywhere}.threads button[aria-pressed=true]{border-color:var(--selected-line);background:var(--selected-bg);color:var(--selected-text)}.thread-group{color:var(--muted);margin:.6rem 0 0}.chat{min-width:0;display:grid;grid-template-rows:auto minmax(210px,1fr) auto;min-height:420px}.bubbles{display:flex;flex-direction:column;align-items:flex-start;gap:12px;overflow:auto;max-height:55vh;padding:8px 2px 16px}.bubble{background:#243543;padding:10px 13px;border-radius:12px 12px 12px 3px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.out{align-self:flex-end;background:#244638;border-radius:12px 12px 3px 12px}.bubble small{display:block;margin-top:5px}.compose{display:flex;gap:8px;align-items:end}.compose label{flex:1;margin:0}.compose textarea{font:inherit;color:inherit;background:#101b24;border:1px solid var(--line);border-radius:8px;padding:9px;resize:vertical;min-width:0}.chat-tools{margin-bottom:12px}.chat-tools label{display:flex;align-items:center;gap:4px}@media(max-width:650px){#messenger{grid-template-columns:1fr}.threads{max-height:190px}}
-dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;background:#263744;color:#edf6fc;font-variant-numeric:tabular-nums}dd .good{background:#20563e;color:#e0fff0}dd .warning{background:#624a12;color:#fff0b8}dd .bad{background:#682b2a;color:#ffe0da}.snapshot{grid-column:1/-1;color:var(--muted);margin:0}
+dd .reading{display:inline-block;padding:2px 7px;border-radius:5px;color:var(--text);font-variant-numeric:tabular-nums}dd .good{background:var(--good-bg);color:var(--good);box-shadow:inset 0 0 0 1px var(--good-line)}dd .warning{background:var(--warning-bg);color:var(--warning);box-shadow:inset 0 0 0 1px var(--warning-line)}dd .bad{background:var(--bad-bg);color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad-line)}
+dd .reading.warning::after,.fleet-metric strong[data-tone=warning]::after{content:" · Warning"}
+dd .reading.bad::after,.fleet-metric strong[data-tone=bad]::after{content:" · Poor"}.snapshot{grid-column:1/-1;color:var(--muted);margin:0}
 .channel-thread{display:grid;gap:4px;min-width:0}
 .channel-thread>button.error{justify-self:end;padding:5px 8px;font-size:.875rem;line-height:1.25}
 .channel-choice{min-width:0}
@@ -305,9 +307,10 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .readings-grid{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(20rem,100%),1fr));gap:12px}
 .card{min-width:0;border-radius:10px;box-shadow:inset 0 1px #ffffff0c}
 .reading-card h3{margin:0 0 12px;font-size:1rem}
-.reading-card dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 9px}
+.reading-card dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0}
 .reading-card dt,.reading-card dd{min-width:0;padding:6px 0;border-top:1px solid #22364a;overflow-wrap:anywhere}
-.reading-card dd .reading{font: .84rem/1.4 var(--mono)}
+.reading-card dd{padding-left:12px}
+.reading-card dd .reading{font-size:.9rem;line-height:1.4;font-weight:600;text-align:left}
 .reading-card p{font-size:.85rem;margin-bottom:0}
 .operator-panel[data-tone]{border-color:var(--tone-line);box-shadow:inset 0 2px var(--tone-line)}
 .operator-toolbar{align-items:center;padding:7px 0 10px;border-bottom:1px solid var(--tone-line)}
@@ -1069,7 +1072,7 @@ const responseLabels={
   chan:'Channel slot',channel_utilization:'Channel use',error_code:'Error code',hw_model:'Hardware model',
   last_advert:'Last advertisement',last_rssi:'Last packet RSSI',last_snr:'Last packet SNR',
   last_heard:'Last heard',lastmod:'Last updated',level:'Battery voltage',model:'Hardware model',name:'Name',
-  max_channels:'Channel capacity',node_id:'Node ID',noise_floor:'Noise floor',path_len:'Path length',
+  max_channels:'Channel slots',node_id:'Node ID',noise_floor:'Noise floor',path_len:'Path length',
   pubkey_prefix:'Public key prefix',public_key:'Public key',
   radio_bw:'Bandwidth',radio_freq:'Frequency',reported_battery_percent:'Battery charge',sender_timestamp:'Sent at',
   text:'Message',time:'Radio time',timestamp:'Timestamp',tx_air_utilization:'Transmit airtime',
@@ -1090,12 +1093,27 @@ Object.assign(responseLabels,{pubkey_pre:'Public key prefix',bat:'Battery voltag
   direct_dups:'Duplicate direct packets',full_evts:'Times the send queue was full',recv_errors:'Receive errors',
   airtime:'Time transmitting',rx_airtime:'Time receiving',uptime:'Uptime'});
 Object.assign(units,{bat:'mV'});
+// Fields of this radio's own readings, shown on Overview and in Readings.
+Object.assign(responseLabels,{'fw ver':'Protocol version',fw_build:'Firmware build date',max_contacts:'Contact limit',
+  repeat:'Repeat mode',protocol:'Firmware type',adv_type:'Node type code',max_tx_power:'Maximum transmit power',
+  multi_acks:'Multiple acknowledgements',adv_loc_policy:'Advertisement location policy',
+  telemetry_mode_base:'Basic telemetry mode',telemetry_mode_loc:'Location telemetry mode',
+  telemetry_mode_env:'Environment telemetry mode',manual_add_contacts:'Add contacts manually',radio_sf:'Spreading factor',
+  radio_cr:'Coding rate',tx_air_secs:'Time transmitting',rx_air_secs:'Time receiving',queue_len:'Packets waiting to send',
+  recv:'Packets received',sent:'Packets sent',flood_tx:'Flood packets sent',direct_tx:'Direct packets sent',
+  flood_rx:'Flood packets received',direct_rx:'Direct packets received',storage_free:'Storage available',
+  battery_percent:'Battery charge (est.)'});
 const responseDates=new Set(['last_advert','last_heard','lastHeard','lastmod','sender_timestamp','time','timestamp']);
-const responsePercent=new Set(['reported_battery_percent','tx_air_utilization','channel_utilization',
+const responsePercent=new Set(['reported_battery_percent','battery_percent','storage_free','tx_air_utilization','channel_utilization',
   'batteryLevel','channelUtilization','airUtilTx','relativeHumidity']);
 // Times in a MeshCore node's status reply, in seconds.
 const responseDurations=new Set(['uptime','airtime','rx_airtime']);
-const responseNumbers=new Intl.NumberFormat(undefined,{maximumFractionDigits:7});
+// Meshtastic reports percentages with up to seven decimals. Two keep small values visible.
+const responseNumbers=new Intl.NumberFormat(undefined,{maximumFractionDigits:7}),percentNumbers=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+// A value too small for two decimals reads "<0.01", so a radio that sent something never shows 0%.
+function percentText(value){
+  return value>0&&value<0.005?'<'+percentNumbers.format(0.01):percentNumbers.format(value);
+}
 function responseDate(value){
   const date=new Date(value*1000);
   return Number.isFinite(value)&&value>0&&!Number.isNaN(date.getTime())?date.toLocaleString():'—';
@@ -1122,18 +1140,20 @@ function responseValue(key,value){
     if(responseDates.has(key))return responseDate(value);
     if(responseDurations.has(key)&&value>=0)return overviewUptime(value);
     if(key==='batteryLevel'&&value===101)return 'External power';
-    const unit=responsePercent.has(key)?'%':units[key]?' '+units[key]:'';
-    return responseNumbers.format(value)+unit;
+    if(responsePercent.has(key))return percentText(value)+'%';
+    return responseNumbers.format(value)+(units[key]?(units[key]==='°'?'':' ')+units[key]:'');
   }
   return String(value);
+}
+function fieldLabel(key){
+  return responseLabels[key]||pretty(key.replace(/([a-z0-9])([A-Z])/g,(_,before,after)=>before+' '+after.toLowerCase()));
 }
 function responseFields(data){
   const fields=document.createElement('dl');
   fields.className='response-fields';
   for(const [key,value] of Object.entries(data)){
     const label=document.createElement('dt'),detail=document.createElement('dd');
-    label.textContent=responseLabels[key]||pretty(key.replace(/([a-z0-9])([A-Z])/g,
-      (_,before,after)=>before+' '+after.toLowerCase()));
+    label.textContent=fieldLabel(key);
     detail.append(responseValue(key,value));
     fields.append(label,detail);
   }
@@ -1292,7 +1312,7 @@ function addTelemetryTile(target,{title,value,unit='',detail,tone='neutral',fill
   health.textContent=readingHealth[tone]||'';
   head.append(heading,health);
   number.className='telemetry-value';
-  number.textContent=Number.isFinite(value)?(estimated?'≈':'')+responseNumbers.format(value):'—';
+  number.textContent=Number.isFinite(value)?(estimated?'≈':'')+(unit==='%'?percentText(value):responseNumbers.format(value)):'—';
   unitsLabel.className='telemetry-unit';
   unitsLabel.textContent=Number.isFinite(value)?unit:'';
   number.append(unitsLabel);
@@ -1349,6 +1369,15 @@ function showCards(data={},charge=batteryReading(data)){
   renderRadioReadings($('telemetry'),$('overviewReadings'),data,charge,meshcoreMode());
   updateOverviewStatus();
 }
+// The radio's own times in seconds. Overview shows them as durations, like the all-radios summary.
+const overviewDurations=new Set(['uptime_secs','tx_air_secs','rx_air_secs']);
+function overviewReading(key,value,meshcore){
+  if(overviewDurations.has(key)&&Number.isFinite(value)&&value>=0)return overviewUptime(value);
+  // Meshtastic uses 0 for the region's default power, which Settings shows as Automatic.
+  if(key==='tx_power'&&value===0&&!meshcore)return 'Automatic';
+  if(key==='region'&&typeof value==='string')return value==='UNSET'?'Not set':value.replaceAll('_',' ');
+  return responseValue(key,value);
+}
 function renderRadioReadings(telemetry,readings,data,charge,meshcore){
   readings.replaceChildren();
   renderTelemetry(telemetry,data,charge,meshcore);
@@ -1364,14 +1393,17 @@ function renderRadioReadings(telemetry,readings,data,charge,meshcore){
       if(id==='get_bat'&&charge.estimated)entries.splice(1,0,['battery_percent',charge.percent]);
       const free=id==='get_bat'?storageFreePercent(data):null;
       if(free!==null)entries.push(['storage_free',free]);
+      // MeshCore reports zero for both coordinates when the radio has no position, as in Nearby nodes.
+      const noPosition=values.adv_lat===0&&values.adv_lon===0;
       for(const [key,value] of entries){
         const dt=document.createElement('dt'),dd=document.createElement('dd'),reading=document.createElement('span');
         const estimated=key==='battery_percent';
         const batteryField=id==='get_bat'&&['level','battery_mv','battery_percent','reported_battery_percent'].includes(key);
         const tone=batteryField&&Number.isFinite(value)?charge.tone:readingTone(key,value,data);
-        dt.textContent=key==='storage_free'?'Storage available':key==='battery_percent'?'Battery charge (est.)':key==='reported_battery_percent'?'Battery charge':pretty(key);
+        const shown=noPosition&&(key==='adv_lat'||key==='adv_lon')?null:value;
+        dt.textContent=fieldLabel(key);
         reading.className='reading '+tone;
-        reading.textContent=typeof value==='object'?JSON.stringify(value):(estimated?'≈':'')+String(value)+(['storage_free','battery_percent','reported_battery_percent'].includes(key)?'%':units[key]?' '+units[key]:'');
+        reading.textContent=shown!==null&&typeof shown==='object'?JSON.stringify(shown):(estimated?'≈':'')+overviewReading(key,shown,meshcore);
         if(tone!=='neutral'){
           const label=readingHealth[tone];
           reading.title=estimated?label+' · Estimated from recent voltage, rounded to 5%':label;
@@ -2059,7 +2091,7 @@ function overviewMetrics(snapshot,meshcore){
     if(Number.isFinite(received)&&received>=0)metrics.push(['Packets received',responseNumbers.format(received),'neutral']);
   }else{
     for(const [title,value] of [['Channel use',radio.channel_utilization],['Transmit airtime',system.tx_air_utilization]]){
-      if(Number.isFinite(value)&&value>=0&&value<=100)metrics.push([title,responseNumbers.format(value)+'%','neutral']);
+      if(Number.isFinite(value)&&value>=0&&value<=100)metrics.push([title,percentText(value)+'%','neutral']);
     }
   }
   const uptime=system.uptime_secs;
