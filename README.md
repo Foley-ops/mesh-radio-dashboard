@@ -266,6 +266,15 @@ Choose the new values, save, and confirm. The dashboard reads the settings
 back from the radio. Meshtastic may restart and apply firmware defaults when
 changing roles. Use USB to reconnect if the new role limits Bluetooth.
 
+### Set a MeshCore radio's clock
+
+In the editor, a MeshCore radio's **Radio clock** category says how far the
+radio's clock is from this computer's. Click **Use this computer's time**,
+then **Save settings**, and confirm. The time is taken when you confirm. A
+clock within about 5 seconds of this computer's counts as matching. MeshCore
+radios can't set their clock back, so the button is off for a radio that is
+ahead.
+
 ## Several radios
 
 Use **Add radio** for each device. On **Overview**, choose **View all radios**

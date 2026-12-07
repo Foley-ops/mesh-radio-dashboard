@@ -451,5 +451,133 @@ class RoomPostAuthorPageTest(unittest.TestCase):
         })
 
 
+class RadioClockPageTest(unittest.TestCase):
+    def test_this_computers_time_is_offered_only_in_a_meshcore_radio_clock(self):
+        fill = function("fillEditableSettings")
+        offer = "if(section==='clock'&&state.radio.startsWith('meshcore:')){"
+        self.assertIn(offer, fill)
+        self.assertLess(fill.index("state.fields=result.fields.map(editableField);"), fill.index(offer))
+        # The editor's Save settings, after its prompt, is the only way the page sets the clock.
+        self.assertNotIn("set_time", PAGE)
+        self.assertNotIn("get_time", PAGE)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_the_button_fills_in_this_computers_time_and_the_save_takes_it_again(self):
+        code = "\n".join([
+            page_code(r"(?m)^const earliestRadioTime=.*$"), function("overviewUptime"), function("radioClockCheck"),
+            function("offerComputerTime"),
+            """let now=1700000000750;Date.now=()=>now;  // A browser's clock is almost never on a whole second.
+            // A button made with createElement submits its form unless its type is changed.
+            const document={createElement:tag=>({tag,type:tag==='button'?'submit':'',textContent:'',disabled:false,attributes:{},
+              setAttribute(name,value){this.attributes[name]=value;}})};
+            let saves=0;const updateEditableSave=()=>saves++;
+            function clockField(value){
+              const listeners=[],control={value:String(value),addEventListener:(type,listener)=>listeners.push([type,listener])};
+              const row={children:[],append(...items){this.children.push(...items);}};
+              return {entry:{id:'time',label:'Unix time (seconds)',value},row,control,type:'integer',
+                typed(text){control.value=text;listeners.forEach(([type,listener])=>type==='input'&&listener());}};
+            }
+            const shown=field=>{offerComputerTime(field);const [use,note]=field.row.children;
+              return {button:use.textContent,type:use.type,off:use.disabled,note:note.textContent,
+                described:use.attributes['aria-describedby']===note.id};};
+            const behind=clockField(1700000000-3600),typed=clockField(1700000000-3600),ahead=clockField(1700000090);
+            const results={behind:shown(behind),ahead:shown(ahead)};
+            // Read back after a save on a slow link: set 2.5 s after the prompt closed, and read 2 s later.
+            now=1700000004500;results.slowSave=shown(clockField(1700000002));now=1700000000750;
+            behind.row.children[0].onclick();
+            results.filled={value:behind.control.value,computerTime:behind.computerTime,saves};
+            shown(typed);typed.row.children[0].onclick();typed.typed('1700000500');
+            results.typed=typed.computerTime;
+            const editableForm={reportValidity:()=>true},elements={saveEditableSettings:{disabled:false}},$=id=>elements[id];
+            const activeRadio='meshcore:usb:COM4',radioName=id=>id;
+            let editableSettingsState,sent=[],prompts=[];
+            const window={confirm:message=>{prompts.push(message);now+=30000;return true;}};  // 30 s on the prompt
+            const editableDraft=()=>({changes:editableSettingsState.fields.map(field=>[field.entry,Number(field.control.value)]),dirty:true});
+            const loadEditableSettings=(section,changes)=>sent.push([section,changes]);""",
+            page_code(r"(?ms)^editableForm\.onsubmit=event=>\{.*?^\};"),
+            """for(const field of [behind,typed]){
+              editableSettingsState={radio:activeRadio,revision:'r',label:'',confirmation:'',section:'clock',
+                sections:[{id:'clock',label:'Radio clock'}],fields:[field]};
+              editableForm.onsubmit({preventDefault(){}});
+            }
+            results.sent=sent;results.prompts=prompts.length;
+            console.log(JSON.stringify(results));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            "behind": {"button": "Use this computer’s time", "type": "button", "off": False, "described": True,
+                       "note": "The radio clock is 1h 0m behind this computer."},
+            # MeshCore radios refuse a time earlier than their own clock.
+            "ahead": {"button": "Use this computer’s time", "type": "button", "off": True, "described": True,
+                      "note": "The radio clock is 1m ahead of this computer. MeshCore radios can’t set their clock back."},
+            "slowSave": {"button": "Use this computer’s time", "type": "button", "off": True, "described": True,
+                         "note": "The radio clock matches this computer."},
+            "filled": {"value": "1700000000", "computerTime": True, "saves": 1},
+            "typed": False,
+            # This computer's time is taken after the prompt closes. A typed time is saved as typed.
+            "sent": [["clock", {"time": 1700000030}], ["clock", {"time": 1700000500}]],
+            "prompts": 2,
+        })
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_the_clock_check_explains_the_difference(self):
+        code = "\n".join([
+            page_code(r"(?m)^const earliestRadioTime=.*$"), function("overviewUptime"), function("radioClockCheck"),
+            """const t=1700000000;
+            console.log(JSON.stringify([[t,t+1.4],[t-300,t],[t+90,t],[0,t],[null,t],[t-5,t+0.9],[t-6,t],[t-7,t],[t+5,t],[t+6,t],[t+6,t+0.5]]
+              .map(([radio,now])=>radioClockCheck(radio,now))));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        # MeshCore radios refuse a time earlier than their own clock, so a radio that is ahead can't be synced.
+        self.assertEqual(json.loads(result.stdout), [
+            {"text": "The radio clock matches this computer.", "canSet": False},
+            {"text": "The radio clock is 5m behind this computer.", "canSet": True},
+            {"text": "The radio clock is 1m ahead of this computer. MeshCore radios can’t set their clock back.",
+             "canSet": False},
+            {"text": "The radio clock is not set.", "canSet": True},
+            {"text": "The radio clock is not set.", "canSet": True},
+            # Within about 5 s counts as matching. The radio counts whole seconds, so t-5 at t+0.9 may be 4.9 s behind.
+            {"text": "The radio clock matches this computer.", "canSet": False},
+            {"text": "The radio clock matches this computer.", "canSet": False},
+            {"text": "The radio clock is 7s behind this computer.", "canSet": True},
+            {"text": "The radio clock matches this computer.", "canSet": False},
+            {"text": "The radio clock is 6s ahead of this computer. MeshCore radios can’t set their clock back.",
+             "canSet": False},
+            {"text": "The radio clock is 5s ahead of this computer. MeshCore radios can’t set their clock back.",
+             "canSet": False},
+        ])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_the_editor_shows_the_clock_note_only_for_a_meshcore_radio_clock(self):
+        code = "\n".join([
+            page_code(r"(?m)^const earliestRadioTime=.*$"), function("overviewUptime"), function("radioClockCheck"),
+            function("offerComputerTime"), function("editableField"), function("fillEditableSettings"),
+            """Date.now=()=>1700000000000;
+            const element=tag=>({tag,children:[],attributes:{},textContent:'',value:'',
+              append(...items){this.children.push(...items);},setAttribute(name,value){this.attributes[name]=value;},
+              addEventListener(){},replaceChildren(...items){this.children=items;}});
+            const document={createElement:element},editableFields=element('fieldset'),editableForm={hidden:true};
+            const elements={editableSettingsDescription:element('p')},$=id=>elements[id],updateEditableSave=()=>{};
+            // The clock section as read_meshcore_editor returns it.
+            const reply=(section,value)=>({section,revision:'r',fields:[{id:'time',label:'Unix time (seconds)',type:'integer',
+              value,min:0,max:4294967295,step:1,help:'The firmware only accepts a time at or after the current radio time.'}]});
+            function note(radio,section,value){
+              const state={radio,sections:[{id:'clock',label:'Radio clock'},{id:'identity',label:'Name and location'}]};
+              fillEditableSettings(state,reply(section,value),section);
+              const row=editableFields.children[0],shown=row.children.find(item=>item.id==='editableClockNote');
+              return shown?[shown.textContent,row.children.find(item=>item.tag==='button').disabled]:null;
+            }
+            console.log(JSON.stringify({meshcore:note('meshcore:usb:COM4','clock',1700000000-3600),
+              meshtastic:note('meshtastic:usb:COM5','clock',1700000000-3600),
+              otherSection:note('meshcore:usb:COM4','identity',1700000000-3600),
+              notRead:note('meshcore:usb:COM4','clock',null)}));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            "meshcore": ["The radio clock is 1h 0m behind this computer.", False],
+            "meshtastic": None, "otherSection": None, "notRead": None,
+        })
+
+
 if __name__ == "__main__":
     unittest.main()

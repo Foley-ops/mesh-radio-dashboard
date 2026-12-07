@@ -2964,6 +2964,9 @@ function fillEditableSettings(state,result,section){
   state.label=result.label||'';
   state.confirmation=result.confirmation||'';
   state.fields=result.fields.map(editableField);
+  if(section==='clock'&&state.radio.startsWith('meshcore:')){
+    for(const field of state.fields)if(field.entry.id==='time'&&Number.isInteger(field.entry.value))offerComputerTime(field);
+  }
   editableFields.replaceChildren(...state.fields.map(({row})=>row));
   editableForm.hidden=!state.fields.length;
   const category=state.sections.find(({id})=>id===section);
@@ -3039,7 +3042,10 @@ editableForm.onsubmit=event=>{
   const warnings=new Set([state.confirmation,section.confirmation,...changes.map(([field])=>field.confirmation)].filter(Boolean));
   const message=['Save '+(state.label||section.label)+' to '+radioName(state.radio)+'?',labels,...warnings].join('\n\n');
   if(!window.confirm(message))return;
-  loadEditableSettings(section.id,Object.fromEntries(changes.map(([field,value])=>[field.id,value])));
+  const values=Object.fromEntries(changes.map(([field,value])=>[field.id,value]));
+  // This computer's time is taken after the prompt closes, so time spent reading it doesn't leave the radio behind.
+  for(const {entry,computerTime} of state.fields)if(computerTime&&entry.id in values)values[entry.id]=Math.floor(Date.now()/1000);
+  loadEditableSettings(section.id,values);
 };
 let loraEditorRadio='',loraBaseline=null,loraWorking=false;
 const loraForm=$('loraForm');
@@ -3191,6 +3197,36 @@ loraForm.onsubmit=event=>{
   if(!window.confirm('Save these LoRa settings to '+radioName()+'?\n\n'+changes.join('\n')))return;
   runLoRaSettings('set_lora_settings',args);
 };
+// A clock within about 5 seconds of this computer's counts as matching: a save takes a moment, so a clock set from this
+// computer's time can end up a few seconds behind. The radio counts whole seconds, so its clock can also be up to a
+// second later than the time it reports.
+function radioClockCheck(radioTime,now){
+  if(!Number.isFinite(radioTime)||radioTime<earliestRadioTime)return {text:'The radio clock is not set.',canSet:true};
+  const ahead=radioTime-now,behind=now-(radioTime+1);
+  if(ahead<=5&&behind<=5)return {text:'The radio clock matches this computer.',canSet:false};
+  // MeshCore radios refuse a time earlier than their own clock.
+  if(ahead>5)return {text:'The radio clock is '+overviewUptime(ahead)+' ahead of this computer. MeshCore radios can’t set their clock back.',canSet:false};
+  return {text:'The radio clock is '+overviewUptime(now-radioTime)+' behind this computer.',canSet:true};
+}
+// MeshCore's Radio clock category shows the radio's clock as a Unix time. Say how far it is from this computer's
+// clock, and offer this computer's time instead of typing one.
+function offerComputerTime(field){
+  const {entry,row,control}=field,check=radioClockCheck(entry.value,Date.now()/1000);
+  const use=document.createElement('button'),note=document.createElement('small');
+  use.type='button';
+  use.textContent='Use this computer’s time';
+  use.disabled=!check.canSet;
+  note.id='editableClockNote';
+  note.textContent=check.text;
+  use.setAttribute('aria-describedby',note.id);
+  use.onclick=()=>{
+    control.value=String(Math.floor(Date.now()/1000));
+    field.computerTime=true;  // Taken again when the save is confirmed.
+    updateEditableSave();
+  };
+  control.addEventListener('input',()=>{field.computerTime=false;});
+  row.append(use,note);
+}
 const meshtasticDeviceEditors=new Map(),meshtasticDeviceRequests=new Set();
 const meshDeviceForm=$('meshtasticDeviceForm'),meshDeviceRole=$('meshtasticRole'),meshDeviceMode=$('meshtasticRebroadcastMode');
 const meshDeviceLabel=name=>String(name).split('_').map(word=>
