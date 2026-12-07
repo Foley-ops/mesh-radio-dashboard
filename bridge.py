@@ -70,6 +70,18 @@ GROUPS = {
 }
 READ = set(GROUPS["Readings"].split()) | {"get_contacts", "get_advert_path", "get_channel"}
 LABELS = dict(send_appstart="Node profile", send_device_query="Firmware and hardware", get_bat="Battery and storage", get_time="Radio clock", get_msg="Read next inbox message", send_msg="Send direct message", send_chan_msg="Send channel message", send_advert="Broadcast node announcement")
+# Readings share the Overview card titles. The rest say what they read or change instead of the library's names.
+LABELS.update(get_stats_radio="Radio signal", get_stats_core="System health", get_stats_packets="Packet activity",
+              get_self_telemetry="This radio's telemetry", get_autoadd_config="Auto-add settings",
+              get_allowed_repeat_freq="Allowed repeat frequencies", get_custom_vars="Custom variables",
+              req_status_sync="Request node status", req_telemetry_sync="Request node telemetry",
+              send_path_discovery_sync="Discover path to node", set_coords="Set location",
+              set_tx_power="Set transmit power", set_advert_loc_policy="Set advertisement location policy",
+              set_multi_acks="Set multiple acknowledgements", set_autoadd_config="Set auto-add settings",
+              set_custom_var="Set custom variable", get_tuning="Tuning settings", get_path_hash_mode="Path hash mode",
+              get_advert_path="Get advertisement path", set_manual_add_contacts="Set manual contact adding",
+              set_telemetry_mode_base="Set basic telemetry mode", set_telemetry_mode_loc="Set location telemetry mode",
+              set_telemetry_mode_env="Set environment telemetry mode")
 ACTIONS = {name: group for group, names in GROUPS.items() for name in names.split()}
 CLOSE_TIMEOUT = 15
 # How long a browser request waits for the radio. Keep it under the 75 s an update waits for requests to finish.
@@ -1054,7 +1066,7 @@ def meshtastic_settings_sections(device):
     preset = config_enum(lora, "modem_preset").replace("_", " ").title() if lora.use_preset else "Custom"
     return [
         settings_section("Device", ("Node name", profile.get("name")), ("Short name", profile.get("short_name")),
-                         ("Model", hardware.get("model")), ("Firmware", hardware.get("ver")),
+                         ("Hardware model", hardware.get("model")), ("Firmware version", hardware.get("ver")),
                          ("Role", role), ("Rebroadcast mode", rebroadcast), ("Channel slots", hardware.get("max_channels"))),
         settings_section("LoRa", ("Region", "Not set" if region == "UNSET" else region.replace("_", " ")),
                          ("Modem preset", preset), ("Frequency slot", lora.channel_num or "Automatic"),
@@ -1079,8 +1091,8 @@ async def meshcore_settings_sections(commands):
     tuning_result = await commands.get_tuning()
     tuning = (tuning_result.payload or {}) if tuning_result is not None and tuning_result.type == EventType.TUNING_PARAMS else {}
     return [
-        settings_section("Device", ("Node name", current.get("name")), ("Model", hardware.get("model")),
-                         ("Firmware", hardware.get("ver")), ("Channel slots", hardware.get("max_channels")),
+        settings_section("Device", ("Node name", current.get("name")), ("Hardware model", hardware.get("model")),
+                         ("Firmware version", hardware.get("ver")), ("Channel slots", hardware.get("max_channels")),
                          ("Contact limit", hardware.get("max_contacts"))),
         settings_section("LoRa", ("Frequency", current.get("radio_freq"), "MHz"),
                          ("Bandwidth", current.get("radio_bw"), "kHz"),

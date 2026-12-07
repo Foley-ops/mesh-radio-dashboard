@@ -425,7 +425,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 13v8m-3 0h6M9.5 14a4 4 0 1 1 5 0M6.5 16a8 8 0 1 1 11 0"/><circle cx="12" cy="10.5" r="1" fill="currentColor" stroke="none"/></svg></span>
     Mesh Radio Tool <span class="app-version">v@@APP_VERSION@@</span>
   </h1>
-  <div class="row"><button id="updateCheck" type="button">Check for Updates</button><button id="openHelp" type="button" aria-haspopup="dialog">Help</button></div>
+  <div class="row"><button id="updateCheck" type="button">Check for updates</button><button id="openHelp" type="button" aria-haspopup="dialog">Help</button></div>
 </header>
 <section id="authPanel" class="card" aria-labelledby="authHeading" hidden>
   <h2 id="authHeading">Sign this browser in</h2>
@@ -477,7 +477,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
     </section>
     <section>
       <h3>Keep the app up to date</h3>
-      <p>Click <strong>Check for Updates</strong> to look for a newer version. When one is available, choose <strong>Install and restart</strong>. If this copy can’t update itself, such as with Docker, the update window explains what to do.</p>
+      <p>Click <strong>Check for updates</strong> to look for a newer version. When one is available, choose <strong>Install and restart</strong>. If this copy can’t update itself, such as with Docker, the update window explains what to do.</p>
     </section>
   </div>
 </dialog>
@@ -562,7 +562,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 <label>Connection<select id="radioTransport"><option value="ble">Bluetooth</option><option value="usb">USB serial</option></select></label>
 <label>Bluetooth address or serial port<input id="radioAddress" required placeholder="00:11:22:33:44:55 or COM4" autocomplete="off" spellcheck="false"></label>
 <button id="discoverRadios" type="button">Find radios</button>
-<label>Detected devices<select id="foundRadios"><option value="">Scan for devices</option></select></label>
+<label>Detected devices<select id="foundRadios"><option value="">Find radios first</option></select></label>
 <button type="submit">Save radio</button>
 </form>
 </section>
@@ -1423,17 +1423,30 @@ function renderRadioReadings(telemetry,readings,data,charge,meshcore){
 function parameterType(parameter){
   return parameter.type.replace(/^<class '([^']+)'>$/, '$1');
 }
+// Readable names for the radio library's parameter names. A name for one command comes first.
+const parameterLabels={channel_idx:'Channel slot',chan:'Channel slot',channel_secret:'Shared key',dst:'Destination',
+  msg:'Message',contact:'Contact public key',key:'Contact public key',lat:'Latitude',lon:'Longitude',freq:'Frequency (MHz)',
+  bw:'Bandwidth (kHz)',sf:'Spreading factor',cr:'Coding rate',repeat:'Repeat mode',rx_dly:'Receive delay',af:'Airtime factor',
+  flag:'Auto-add flags',max_hops:'Auto-add hop limit',manual_add_contacts:'Add contacts manually',
+  advert_loc_policy:'Advertisement location policy',multi_acks:'Multiple acknowledgements',
+  telemetry_mode_base:'Basic telemetry mode',telemetry_mode_loc:'Location telemetry mode',
+  telemetry_mode_env:'Environment telemetry mode',timeout:'Timeout in seconds',min_timeout:'Minimum timeout in seconds',
+  lastmod:'Changed since, in Unix seconds',timestamp:'Timestamp in Unix seconds',flood:'Via repeaters (flood)',
+  val:'Value','set_tx_power.val':'Transmit power (dBm)',
+  'set_path_hash_mode.mode':'Path hash mode','set_custom_var.key':'Variable name'};
 function form(){
   const command=commands.find(c=>c.id===$('command').value);
   $('fields').replaceChildren();
   for(const p of command?.params||[]){
     const type=parameterType(p); const label=document.createElement('label'),input=document.createElement('input');
-    label.textContent=pretty(p.name)+(p.required?'':' (optional)');
+    // A checkbox can always be left unticked, so it needs no note.
+    const checkbox=type==='bool'||typeof p.default==='boolean';
+    label.textContent=(parameterLabels[command.id+'.'+p.name]||parameterLabels[p.name]||pretty(p.name))+(p.required||checkbox?'':' (optional)');
     input.name=p.name;input.required=p.required;
     input.placeholder=p.default??(p.name==='channel_secret'?'32 hexadecimal characters':'');
     if(p.name==='channel_secret') input.type='password';
     if(type==='int'||type==='float'||type.includes('Optional[int]')||typeof p.default==='number'){input.type='number';input.step=type==='float'?'any':'1';}
-    if(type==='bool'||typeof p.default==='boolean'){input.type='checkbox';input.checked=Boolean(p.default);input.required=false;}
+    if(checkbox){input.type='checkbox';input.checked=Boolean(p.default);input.required=false;}
     label.append(input);$('fields').append(label);
   }
 }
@@ -2881,9 +2894,9 @@ $('scanChannelLibrary').onclick=()=>runChannelLibrary(radio=>chatRequest('scan_c
   if(library.imported===undefined)return 'Radio slots read. '+library.saved.length+' channels in the library.';
   const count=library.imported??0;
   const existing=library.matched??0;
-  if(!count&&!existing)return unread?'No channels could be imported. '+unread+' slots are unverified.':'No restorable channels were found.';
+  if(!count&&!existing)return unread?'No channels could be imported. '+unread+(unread===1?' slot is':' slots are')+' unverified.':'No restorable channels were found.';
   return [count+(count===1?' channel imported.':' channels imported.'),
-    existing?existing+' already saved.':'',unread?unread+' slots are unverified.':''].filter(Boolean).join(' ');
+    existing?existing+' already saved.':'',unread?unread+(unread===1?' slot is':' slots are')+' unverified.':''].filter(Boolean).join(' ');
 },'Reading and importing radio channels…');
 $('libraryChannelFilter').oninput=renderChannelLibrary;
 $('openChannelLibrary').onclick=()=>tab('Channels');
@@ -4127,7 +4140,9 @@ async function catalogImport(id=activeRadio){
   history=inboxFor(id);
   history.contacts=Object.fromEntries(Object.entries(contacts.data||{}).map(([key,value])=>[key,value.adv_name||key.slice(0,12)]));
   saveInbox(id,history);
-  return 'Imported '+Object.keys(history.channels).length+' channels and '+Object.keys(history.contacts).length+' contacts.'+(skipped.length?' Unread slots: '+skipped.join(', ')+'.':'');
+  const channelCount=Object.keys(history.channels).length,contactCount=Object.keys(history.contacts).length;
+  return 'Imported '+channelCount+(channelCount===1?' channel and ':' channels and ')+contactCount+(contactCount===1?' contact.':' contacts.')
+    +(skipped.length?' Unread slots: '+skipped.join(', ')+'.':'');
 }
 function automaticInboxEnabled(id){
   return id===activeRadio?$('listen').checked:receiveFromAll();
@@ -4159,23 +4174,24 @@ async function receiveInbox(quiet=false,id=activeRadio){
   receivingRadios.add(id);
   updateOperatorStatuses();
   let count=0;
+  const imported=()=>'Imported '+count+(count===1?' message.':' messages.');
   try{
     // Check storage before taking a message out of the radio's inbox.
     saveInbox(id,id===activeRadio?inbox:readInbox(id));
     for(;count<(quiet?10:100);count++){
-      if(quiet&&!canReceiveAutomatically(id))return count?'Imported '+count+' messages.':'';
+      if(quiet&&!canReceiveAutomatically(id))return count?imported():'';
       const result=await api('/api/action',{action:'get_msg',args:{},confirm:true,background:quiet},id);
-      if(result.skipped)return count?'Imported '+count+' messages.':'';
+      if(result.skipped)return count?imported():'';
       if(!['no_more_messages','contact_message','channel_message'].includes(result.event)){
         const reason=result.event==='command_error'?radioCommandError(result.data):'The radio sent an unexpected inbox response.';
-        const summary=count?'Saved '+count+' messages before the inbox read stopped.':'Could not read the inbox.';
+        const summary=count?'Saved '+count+(count===1?' message':' messages')+' before the inbox read stopped.':'Could not read the inbox.';
         throw Error(summary+' '+reason);
       }
       if(inboxPollErrors.delete(id))renderInboxPollNotice();
       if(result.event==='no_more_messages'){
         radioConnections.set(id,true);
         inboxChecks.set(id,new Date());
-        return count||!quiet?'Imported '+count+' messages. Inbox is clear.':'';
+        return count||!quiet?imported()+' Inbox is clear.':'';
       }
       const p=result.data||{};
       const destination=inboxFor(id);
@@ -4195,7 +4211,7 @@ async function receiveInbox(quiet=false,id=activeRadio){
       radioConnections.set(id,true);
       inboxChecks.set(id,new Date());
     }
-    return 'Imported '+count+' messages.'+(quiet?'':' Run Import inbox again for the next batch.');
+    return imported()+(quiet?'':' Run Import inbox again for the next batch.');
   }finally{
     receivingRadios.delete(id);
     updateRadioTools();
@@ -4763,7 +4779,7 @@ function createOperatorPanel(profile){
   <form class="compose"><label>Message<textarea rows="2" placeholder="Type a message" required></textarea></label><button class="primary" type="submit">Send</button></form>
   <div class="row operator-actions operator-chat-tools" role="group" aria-label="Chat and radio actions">
     <button type="button" data-action="advert" hidden>Send advert</button>
-    <button type="button" data-action="receive">Read inbox</button>
+    <button type="button" data-action="receive">Import inbox</button>
     <button type="button" data-action="import">Import channels and contacts</button>
     <button type="button" data-action="add-contact" hidden>Add contact</button>
   </div>
@@ -4807,7 +4823,7 @@ function createOperatorPanel(profile){
     return 'Connected.';
   });
   pane.disconnect.onclick=()=>disconnectRadio(id);
-  pane.receive.onclick=()=>operatorAction(pane,'Reading inbox…',()=>receiveInbox(false,id));
+  pane.receive.onclick=()=>operatorAction(pane,'Importing inbox…',()=>receiveInbox(false,id));
   pane.import.onclick=()=>operatorAction(pane,'Importing channels and contacts…',()=>catalogImport(id));
   if(id.startsWith('meshcore:')){
     pane.advert.hidden=false;

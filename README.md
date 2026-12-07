@@ -140,7 +140,7 @@ launcher says so instead of opening it.
 
 ## Update the dashboard
 
-Use **Check for Updates** in the dashboard header. If a newer release is
+Use **Check for updates** in the dashboard header. If a newer release is
 available for your platform, choose **Install and restart**. The app verifies
 GitHub's checksum, installs the new version beside the previous one, and backs
 up the saved database before restarting. If the new version fails to start,
@@ -282,8 +282,8 @@ to see connection, firmware, power, and radio activity summaries together.
 Expand a radio to see its full readings. **Operator Mode** gives each radio its own
 conversation selector, message history, and composer. Turn on **Receive from
 both radios** (or **Receive from all saved radios**) to monitor them together.
-The controls below each composer let you read the inbox or import channels
-and contacts. On MeshCore, **Send advert** announces that radio to nearby
+The controls below each composer let you import the inbox or channels and
+contacts. On MeshCore, **Send advert** announces that radio to nearby
 nodes or through repeaters, depending on the range you choose.
 The radio picker changes the active controls while each radio can stay
 connected. The dashboard retries Bluetooth connections that drop, whichever
