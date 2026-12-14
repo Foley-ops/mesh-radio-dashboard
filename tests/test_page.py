@@ -91,6 +91,36 @@ class PageTest(unittest.TestCase):
                       '<option value="flood">Via repeaters (flood)</option>'):
             self.assertIn(label, PAGE)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_reply_uses_each_firmwares_mention(self):
+        # MeshCore reads @[name] as a mention. Meshtastic has no mention syntax and would show the brackets,
+        # so Reply there inserts the plain @Name people type by hand.
+        code = "\n".join([
+            function("insertReplyMention"), page_code(r"(?m)^const foldMessageText=.*$"), function("mentionMatcher"),
+            """const results=[],mc=name=>[true,name],mt=name=>[false,name];
+            for(const replies of [[mc('Ann')],[mt('Ann')],[mt('Ann'),mt('Bob')],[mc('Ann'),mc('Bob')],[mt('Ann Lee')],
+              [mc('Ann'),mt('Bob')],[mt('Ann'),mc('Bob')],[mt('Ann'),mt('Ann')]]){
+              const draft={value:'hi',dataset:{},focus(){}};
+              const messageDraft={replace(text){draft.value=text;return true;}};
+              for(const [core,name] of replies)insertReplyMention(draft,messageDraft,name,core);
+              results.push(draft.value);
+            }
+            // Mentions of me still finds both forms.
+            const mine=mentionMatcher([{profile:{label:'Ann Lee'},history:{}}]);
+            console.log(JSON.stringify({results,found:['@Ann Lee hi','@[Ann Lee] hi','@Ann hi'].map(mine)}));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), {
+            # Replying to someone else swaps the earlier mention instead of adding a second one.
+            "results": ["@[Ann] hi", "@Ann hi", "@Bob hi", "@[Bob] hi", "@Ann Lee hi", "@Bob hi", "@[Bob] hi", "@Ann hi"],
+            "found": [True, True, False],
+        })
+        # Messages and Operator Mode both pass the radio's firmware.
+        self.assertEqual(PAGE.count("insertReplyMention("), 3)
+        self.assertIn("const reply=name=>insertReplyMention($('draft'),chatMessageDraft,name,meshcoreMode());", PAGE)
+        self.assertIn("insertReplyMention(pane.draft,pane.messageDraft,name,id.startsWith('meshcore:'));",
+                      function("updateOperatorHistory"))
+
 
 def page_code(pattern):
     found = re.search(pattern, PAGE)
