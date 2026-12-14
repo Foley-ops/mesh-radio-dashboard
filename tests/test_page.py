@@ -412,8 +412,9 @@ class RadioClockPageTest(unittest.TestCase):
         offer = "if(section==='clock'&&state.radio.startsWith('meshcore:')){"
         self.assertIn(offer, fill)
         self.assertLess(fill.index("state.fields=result.fields.map(editableField);"), fill.index(offer))
-        # The editor's Save settings, after its prompt, is the only way the page sets the clock.
-        self.assertNotIn("set_time", PAGE)
+        # The editor's Save settings, after its prompt, is the only way the page sets the clock. The page names
+        # set_time only to label the generic command form's field.
+        self.assertEqual(re.findall(r"set_time[\w.]*", PAGE), ["set_time.val"])
         self.assertNotIn("get_time", PAGE)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
@@ -544,6 +545,106 @@ class RemoveRadioPageTest(unittest.TestCase):
         # The editor's requests start and end in updateEditableSettings, on any tab, so it refreshes the button there.
         update = function("updateEditableSettings")
         self.assertLess(update.index("updateRadioSelectionControls();"), update.index("if(!visible)return;"))
+
+
+class SettingsSnapshotPageTest(unittest.TestCase):
+    @staticmethod
+    def bridge_sections():
+        """The settings the bridge reads from each firmware, as the Settings tab receives them."""
+        import asyncio
+        import bridge
+        from meshcore.events import Event, EventType
+        from meshtastic.protobuf import localonly_pb2
+        from test_meshtastic import device_config, meshtastic_device
+
+        config = localonly_pb2.LocalConfig()
+        config.lora.use_preset = True
+        config.device.CopyFrom(device_config("ROUTER"))
+        device, _ = meshtastic_device("2.7.15")
+        replies = {"send_appstart": {"name": "Hilltop"},
+                   "send_device_query": {"model": "T-Beam", "ver": "2.7.15", "max_channels": 8}}
+        device.run = lambda name: {"data": replies[name]}
+        device.interface.localNode.localConfig = config
+        device.read_lora_settings = lambda: config.lora
+
+        class Commands:
+            async def send_appstart(self):
+                return Event(EventType.SELF_INFO, {"name": "Base", "radio_freq": 910.525})
+
+            async def send_device_query(self):
+                return Event(EventType.DEVICE_INFO, {"model": "RAK4631", "ver": "1.17.1", "max_channels": 40})
+
+            async def get_autoadd_config(self):
+                return None
+
+            async def get_tuning(self):
+                return Event(EventType.TUNING_PARAMS, {"rx_delay": 0, "airtime_factor": 1000})
+
+        return {"meshtastic:usb:COM5": bridge.meshtastic_settings_sections(device),
+                "meshcore:usb:COM4": asyncio.run(bridge.meshcore_settings_sections(Commands()))}
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_the_selected_radio_card_shows_the_model_and_firmware(self):
+        code = "\n".join([
+            page_code(r"(?m)^let settingsSnapshotSections.*$"), function("renderSettingsSnapshot"),
+            "const read=" + json.dumps(self.bridge_sections()) + ";",
+            """const elements={},$=id=>elements[id]??={textContent:''};
+            const fleetSettingsCache=new Map(),fleetSettingsReads=new Set(),radioEndpoint=id=>id,radioName=()=>'Radio';
+            const connectionState=()=>({label:'Connected',tone:'good'}),operationsTime=()=>'now';
+            function setIndicator(){}
+            let activeRadio,shown;
+            const renderSettingSections=(target,sections)=>{shown=sections;};
+            const card={};
+            for(const [id,sections] of Object.entries(read)){
+              activeRadio=id;
+              fleetSettingsCache.set(id,{id,sections,checkedAt:1});
+              renderSettingsSnapshot();
+              card[id]=shown.map(({name,fields})=>[name,fields.map(({label,value})=>label+': '+value)]);
+            }
+            console.log(JSON.stringify(card));""",
+        ])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        card = json.loads(result.stdout)
+        self.assertEqual(card["meshtastic:usb:COM5"][0], ["Device", ["Hardware model: T-Beam", "Firmware version: 2.7.15",
+                                                                     "Role: Router", "Channel slots: 8"]])
+        self.assertEqual(card["meshcore:usb:COM4"][0], ["Device", ["Hardware model: RAK4631", "Firmware version: 1.17.1",
+                                                                   "Channel slots: 40"]])
+        self.assertEqual([name for name, _ in card["meshcore:usb:COM4"]], ["Device", "LoRa"])
+
+
+class TuningLabelsPageTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_raw_tuning_values_say_they_are_multiplied_by_1000(self):
+        # Set tuning sends both numbers to the radio as typed, and the Tuning settings reading and the Settings board show
+        # them as the radio sends them. The settings editor shows them divided by 1000 under its own names, so typing
+        # its "Airtime factor 1" into Set tuning would set 0.001.
+        shown = self.run_node(
+            page_code(r"(?m)^const pretty=.*$"), function("parameterType"), page_code(r"(?ms)^const parameterLabels=.*?\};"),
+            function("bindCommandForm"), "const units={};",
+            page_code(r"(?ms)^const responseLabels=.*?(?=^const responseDates=)"), function("fieldLabel"),
+            """const element=tag=>({tag,textContent:'',append(child){this.input=child}});
+            const document={createElement:element},radioName=()=>'Desk MC';
+            class Option{constructor(text,value){this.text=text;this.value=value;}}
+            const shown=[],select={replaceChildren(...options){this.value=options[0]?.value}};
+            const fields={replaceChildren(){shown.length=0},append(label){shown.push(label)}};
+            const commands=[{id:'set_tuning',group:'Settings',params:[{name:'rx_dly',type:"<class 'int'>",required:true},
+              {name:'af',type:"<class 'int'>",required:true}]}];
+            bindCommandForm(select,fields,{})('Settings');
+            console.log(JSON.stringify({form:shown.map(label=>label.textContent),
+              reading:['rx_delay','airtime_factor'].map(fieldLabel)}));""")
+        expected = ["Receive delay base (× 1000)", "Airtime factor (× 1000, 1000 = 1.0)"]
+        self.assertEqual(shown, {"form": expected, "reading": expected})
+        board = {section["name"]: section["fields"] for section in SettingsSnapshotPageTest.bridge_sections()["meshcore:usb:COM4"]}
+        self.assertEqual(board["Tuning"], [{"label": expected[0], "value": 0}, {"label": expected[1], "value": 1000}])
+        # The editor's names are the same without the scale.
+        editor = (ROOT / "meshcore_settings.py").read_text("utf-8")
+        self.assertIn('_numeric("rx_delay", "Receive delay base", tuning["rx_delay"] / 1000', editor)
+        self.assertIn('_numeric("airtime_factor", "Airtime factor", tuning["airtime_factor"] / 1000', editor)
+
+    def run_node(self, *parts):
+        result = subprocess.run(["node", "-"], input="\n".join(parts), capture_output=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
 
 
 if __name__ == "__main__":

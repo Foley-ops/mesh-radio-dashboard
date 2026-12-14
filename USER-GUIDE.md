@@ -19,7 +19,7 @@ Radio controls and readings depend on firmware, hardware, and connection type.
 | **Operator Mode** | Watch several radios and chat from their individual panels. |
 | **Connection history** | View and filter saved connection events. |
 | **Help** | Open the getting-started instructions or the full user guide. |
-| **Check for Updates** | Check for a supported release and install it from a launcher-managed copy. |
+| **Check for updates** | Check for a supported release and install it from a launcher-managed copy. |
 
 ## Install, sign in, and connect
 
@@ -160,13 +160,13 @@ Conversations in **Messages** and **Operator Mode** follow the order MRT logs se
 2. Each visible panel has its radio’s link status, readings when available, a **Conversation** selector, and a composer. Use **Connect** or **Disconnect** on the specific panel.
 3. Select **All messages** to watch mixed traffic, or pick a channel, direct conversation, or archived thread. The **Last hour** traffic summary shows recent received and sent message activity. Use **Show older messages** and **Back to latest** to navigate the log.
 4. Pick a live conversation to reply. When **Send to** appears, choose a channel or contact explicitly. Check the radio label, type the message, and click **Send**. MeshCore channel messages can use the same **Region scope** control as Messages.
-5. Use **Read inbox** for a manual check, **Import channels and contacts** to refresh destinations, and **Add contact** on MeshCore to save a contact.
+5. Use **Import inbox** for a manual check, **Import channels and contacts** to refresh destinations, and **Add contact** on MeshCore to save a contact.
 6. Expand **Search messages across radios** to find a past message. Results for visible radios open in their Operator Mode panel. Results for hidden radios open in **Messages**.
 7. On MeshCore, click **Send advert**, choose **Nearby only (zero hop)** for direct listeners or **Via repeaters (flood)** for a relayed announcement, and confirm with **Send advert**. Click **Exit Operator Mode** to return to the regular workspace.
 
 ## Help, updates, and saved data
 
 - **Help** opens **Getting started**. Use **Open Add radio** for initial setup or **Open User Guide** for instructions on each screen. Open **User Guide.html** beside the launcher to read it offline.
-- From a launcher-managed installation, click **Check for Updates** and use **Install and restart** when a compatible update is offered. The launcher verifies the download, retains the previous version, and backs up saved data before restarting. It can reopen the previous version if startup fails. Docker installations update by rebuilding with the new release's source and the existing Compose settings and data volume.
+- From a launcher-managed installation, click **Check for updates** and use **Install and restart** when a compatible update is offered. The launcher verifies the download, retains the previous version, and backs up saved data before restarting. It can reopen the previous version if startup fails. Docker installations update by rebuilding with the new release's source and the existing Compose settings and data volume.
 - Saved profiles, message history, channel configurations and keys, and dashboard preferences are stored with the local dashboard and shared between signed-in browsers connected to it. The default data folder is `%LOCALAPPDATA%\MeshCoreDashboard` on Windows, `~/Library/Application Support/MeshCoreDashboard` on macOS, and `~/.local/share/MeshCoreDashboard` on Linux unless the data location is overridden. Docker uses the `dashboard-data` volume. Keep that folder, its backups, and the access key private.
 - If a radio fails to connect, verify its firmware choice, address or port, pairing or USB permissions, and whether another program is using the connection. Use **Connection history** to check which step failed. If channels are missing, verify the intended radio is active and use **Read & import channels**. If a settings change interrupts Bluetooth, try USB and check the configuration that the radio reports.
