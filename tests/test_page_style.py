@@ -7,9 +7,26 @@ from support import ROOT
 PAGE = (ROOT / "index.html").read_text("utf-8")
 # The page's style sheet without its comments.
 STYLE = re.sub(r"(?s)/\*.*?\*/", "", re.search(r"(?s)<style>(.*?)</style>", PAGE).group(1))
-# Each innermost rule as (selectors, declarations). Rules inside @media blocks are listed too.
+
+
+def without_media(css):
+    """The style sheet without its @media blocks."""
+    kept, end = [], 0
+    for match in re.finditer(r"@media[^{]*\{", css):
+        if match.start() < end:
+            continue
+        kept.append(css[end:match.start()])
+        depth, end = 1, match.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(css[end], 0)
+            end += 1
+    return "".join(kept) + css[end:]
+
+
+TOP = without_media(STYLE)
+# Each rule outside @media blocks as (selectors, declarations), in page order.
 RULES = [([s.strip() for s in selectors.split(",")], body)
-         for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", STYLE)]
+         for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", TOP)]
 
 
 def declared(selector, prop):
@@ -17,6 +34,21 @@ def declared(selector, prop):
     values = [m.group(1) for selectors, body in RULES if selector in selectors
               for m in re.finditer(r"(?:^|;)\s*" + re.escape(prop) + r"\s*:\s*([^;]+)", body)]
     return values[-1].strip() if values else None
+
+
+def contrast(first, second):
+    """The WCAG contrast ratio of two #rrggbb colours."""
+    def luminance(colour):
+        channels = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def colour(name):
+    """The last value the page gives a #rrggbb custom property outside @media blocks."""
+    return re.findall(r"(?<![\w-])" + re.escape(name) + r":(#[0-9a-f]{6});", TOP)[-1]
 
 
 def media(query):
@@ -157,6 +189,70 @@ class PageStyleTest(unittest.TestCase):
             own = [m.start() for m in re.finditer(r"(?:^|[\n},])" + re.escape(selector) + r"[,{]", STYLE)
                    if not shared.start() <= m.start() < shared.end()]
             self.assertTrue(own and max(own) < shared.start(), selector)
+
+    def test_fields_and_selected_borders_are_easy_to_see(self):
+        self.assertEqual(declared(".compose textarea", "border-color"), "var(--field-line)")
+        self.assertIn("\ninput,select,textarea,.compose textarea{border-color:var(--field-line)}", STYLE)
+        cards = [colour(name) for name in ("--surface", "--surface-inset")] + ["#101e2b", "#0c1825"]
+        for line in ("--field-line", "--selected-line"):
+            for card in cards:
+                self.assertGreaterEqual(contrast(colour(line), card), 3, (line, card))
+        placeholder = re.search(r"\n::placeholder\{color:(#[0-9a-f]{6});opacity:1\}", STYLE)
+        self.assertIsNotNone(placeholder)
+        for field in cards:
+            self.assertGreaterEqual(contrast(placeholder.group(1), field), 4.5)
+        more = media("(prefers-contrast:more)")
+        for name in ("--line", "--muted", "--field-line"):
+            self.assertIn(name + ":#", more)
+        self.assertIn("--selected-line:var(--accent)", more)
+
+    def test_focus_rings_stay_visible(self):
+        # Rings outside buttons in scrolling lists were cut off, so they are drawn inside.
+        inside = re.search(r"\n:is\(([^)]*)\) button:focus-visible\{outline-offset:-\d+px\}", STYLE)
+        self.assertIsNotNone(inside)
+        for scroller in (".threads", ".message-search-results", ".public-channel-list", ".slot-list", ".workspace-nav .tabs"):
+            self.assertIn(scroller, inside.group(1).split(","))
+        self.assertEqual(declared("a:focus-visible", "outline"), "2px solid var(--accent)")
+        # Map tiles cover the map's own outline, so the ring is drawn again above them.
+        self.assertEqual(declared("#nodeMap:focus-visible", "outline"), "2px solid var(--accent)")
+        self.assertEqual(declared("#nodeMap:focus-visible::after", "z-index"), "1001")
+        self.assertEqual(declared("#nodeMap:focus-visible::after", "outline"), "inherit")
+
+    def test_touch_screens_get_tall_controls(self):
+        touch = media("(pointer:coarse)")
+        rule = re.search(r"\n  main :is\(button,select,input:not\(\[type=checkbox\],\[type=radio\]\)\),\n([^{]*)\{min-height:(\d+)px\}", touch)
+        self.assertIsNotNone(rule)
+        self.assertGreaterEqual(int(rule.group(2)), 40)
+        # The compact console buttons set their own small height, so these use the same selectors to win.
+        for compact in ("#messenger .traffic-toolbar button", "#messenger .message-reply",
+                        ".operator-panel button:not(.primary,.emoji-trigger,.emoji-option)"):
+            self.assertIn(compact, rule.group(1))
+            self.assertRegex(TOP, r"(?:^|[\n},])" + re.escape(compact) + r"[,{][^}]*min-height:2\dpx")
+
+    def test_windows_contrast_themes_keep_selection_and_status_visible(self):
+        forced = media("(forced-colors:active)")
+        selected = re.search(r":is\(button\[aria-pressed=true\],button\[aria-current=true\],#addRadio\[aria-expanded=true\],"
+                             r"\.emoji-trigger\[aria-expanded=true\]\)\{\s*([^}]*)\}", forced)
+        self.assertIsNotNone(selected)
+        for declaration in ("forced-color-adjust:none", "background:Highlight!important", "color:HighlightText!important"):
+            self.assertIn(declaration, selected.group(1))
+        self.assertIn("outline-color:CanvasText", forced)
+        # A ring inside a selected tab, thread or slot sits on Highlight. The CanvasText rule names an id, so it outranks
+        # this one unless this one is important, and a ring on the edge of the Highlight is hard to see.
+        self.assertIn(":is(.threads,.message-search-results,.public-channel-list,.slot-list,.workspace-nav .tabs) "
+                      "button[aria-pressed=true]:focus-visible,\n  .channel-slot-map button[aria-current=true]:focus-visible"
+                      "{outline-color:HighlightText!important;outline-offset:-4px}", forced)
+        self.assertIn(".channel-manager tbody tr[data-selected]{outline:2px solid Highlight", forced)
+        self.assertIn("#nodeMap:focus-visible::before", forced)
+        for marker in (".status::before", ".telemetry-meter span", ".operator-traffic-bar-rx", ".operator-traffic-bar-tx"):
+            self.assertIn(marker, forced)
+
+    def test_map_skips_animations_when_asked_for_less_motion(self):
+        create = re.search(r"(?ms)^function createNodeMap\(\)\{.*?^\}", PAGE)
+        self.assertIsNotNone(create)
+        self.assertIn("const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;", create.group())
+        for option in ("zoomAnimation", "fadeAnimation", "markerZoomAnimation", "inertia"):
+            self.assertIn(option + ":!calm", create.group())
 
 
 if __name__ == "__main__":
