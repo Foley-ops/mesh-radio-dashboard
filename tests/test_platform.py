@@ -55,6 +55,23 @@ class TokenTest(unittest.TestCase):
                     self.assertRaises(RuntimeError):
                 dashboard_platform.api_token(Path(tempfile.mkdtemp()))
 
+    def test_configured_token_needs_sixteen_characters(self):
+        with mock.patch.dict(os.environ, {"MESH_DASHBOARD_TOKEN": "a" * 15}), self.assertRaises(RuntimeError):
+            dashboard_platform.api_token(Path(tempfile.mkdtemp()))
+        with mock.patch.dict(os.environ, {"MESH_DASHBOARD_TOKEN": "a" * 16}):
+            self.assertEqual(dashboard_platform.api_token(Path(tempfile.mkdtemp())), "a" * 16)
+
+    def test_short_token_file_is_invalid(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "api-token").write_text("a" * 31 + "\n", "ascii")
+        with mock.patch.object(dashboard_platform.time, "sleep"), self.assertRaisesRegex(RuntimeError, "invalid"):
+            dashboard_platform.api_token(root)
+
+    def test_fixed_key_rules_are_documented(self):
+        for name in (".env.example", "README.md"):
+            with self.subTest(name=name):
+                self.assertIn("at least 16 characters", (support.ROOT / name).read_text("utf-8"))
+
     def test_token_comparison(self):
         self.assertTrue(dashboard_platform.token_matches("abc", "abc"))
         self.assertFalse(dashboard_platform.token_matches("abd", "abc"))
