@@ -29,6 +29,12 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
 .radio-toolbar .radio-tools label{margin:0}
 .radio-form-panel{margin-top:12px}.radio-form-panel[hidden]{display:none}
 .radio-form-panel .row{align-items:flex-end}.radio-form-panel label{margin:0}
+.radio-form-panel .row>label{flex:1 1 8rem;min-width:0}
+.radio-form-panel .row>label:has(#radioLabel){flex-basis:10rem}
+.radio-form-panel .row>label:has(#radioAddress){flex:2 1 15rem}
+.radio-form-panel .row>label:has(#foundRadios){flex-basis:11rem}
+.radio-form-panel :is(input,select){width:100%;min-width:0}
+.radio-form-panel :is(input,select,button){min-height:42px}
 #updateDialog,#helpDialog,#meshCoreContactDialog,#operatorAdvertDialog{box-sizing:border-box;color:var(--text,#edf6fc);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 50px #000a}
 #updateDialog,#meshCoreContactDialog,#roomJoinDialog,#operatorAdvertDialog{width:min(480px,calc(100% - 32px));padding:22px}
 #updateDialog::backdrop,#helpDialog::backdrop,#meshCoreContactDialog::backdrop,#roomJoinDialog::backdrop,#operatorAdvertDialog::backdrop{background:rgba(5,10,15,.7)}
@@ -442,7 +448,8 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .channel-manager tbody tr:focus{outline:2px solid var(--accent);outline-offset:-2px}
 .channel-manager tbody th{font:650 .8rem/1.35 var(--mono)}
 .channel-manager tbody tr:where([data-slot]) th:first-child{white-space:nowrap}
-.channel-manager tbody td:last-child{text-align:right}
+.channel-manager tbody td:last-child,.channel-manager thead th:last-child{text-align:right}
+.channel-manager tbody td[colspan]{text-align:left;color:var(--muted)}
 .channel-manager :is(th,td) button{font-size:.82rem;padding:5px 8px;white-space:nowrap}
 .channel-slot-actions,.channel-saved-slots{display:inline-flex;flex-wrap:wrap;gap:4px}
 .channel-slot-actions{justify-content:flex-end}
@@ -835,6 +842,7 @@ main{padding-block:18px}
 .workspace-disclosure #controls{grid-template-columns:repeat(auto-fit,minmax(min(21rem,100%),1fr));align-items:start}
 .workspace-disclosure #controls>.card{padding:10px;min-width:0;background:var(--surface-inset)}
 .workspace-disclosure #controls #command{width:100%;min-width:0}
+:is(#fields,#advancedCommandFields) label:has(>input[type=checkbox]){display:flex;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:8px}
 #advancedRadioCommands{margin:12px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
 #advancedRadioCommands>summary{font-size:.9rem;font-weight:600;color:var(--text)}
 .radio-actions-heading{padding:9px 12px;border:1px solid #2b465c;border-block-start:2px solid var(--accent);border-radius:8px;background:#101e2b}
@@ -919,6 +927,9 @@ main{padding-block:18px}
   .operations-table-wrap tbody th{grid-column:1/-1}
   .operations-table-wrap td[data-label]::before{content:attr(data-label);display:block;margin-bottom:2px;font: .71rem/1.25 var(--font);color:var(--muted)}
 }
+/* Small buttons outside the console panels share one size. */
+:is(.channel-thread>button.error,.slot-list button,.slot-list .reserved-slot,.public-channel-result button,.message-search-more,
+  .message-disclosure .row button,.chat-tools button){padding:5px 8px;font-size:.82rem;line-height:1.25}
 @media(max-width:690px){.operations-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:690px){.settings-workspace-grid,.meshtastic-quick-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:460px){
@@ -941,11 +952,23 @@ main{padding-block:18px}
   .workspace-nav .tabs button{flex:none}
   .radio-picker-row{flex-wrap:wrap}
   .radio-toolbar .radio-tools label{min-height:28px}
+  /* The radio picker gets its own row, so the radio's name isn't cut off, and Add radio and Remove radio share the next. */
+  .radio-field{flex:1 1 100%}
+  .radio-picker-row select{flex:1 1 100%;max-width:none}
+  .radio-picker-row button{flex:1 1 0}
+  /* The tab strip scrolls sideways; its right edge fades to show there are more tabs. A focused tab is scrolled clear
+     of the fade. */
+  .workspace-nav .tabs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);
+    scroll-padding-inline:32px}
+  .workspace-nav .tabs::after{content:"";flex:0 0 24px}
+  .radio-form-panel .row>label:has(#radioLabel){flex-basis:100%}
 }
 @media(max-width:460px){
   .telemetry-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .telemetry-tile{padding:11px}
   .tabs button{padding-inline:8px}
+  .telemetry-tile header{flex-direction:column;align-items:flex-start;gap:2px}
+  .telemetry-tone{min-height:1.1em}
 }
 .tracking-workspace{display:grid;gap:14px}
 #trackingWorkspace[hidden],#trackingWorkspace [hidden]{display:none}
@@ -2813,6 +2836,9 @@ function moveCommandTools(group){
   tools.hidden=['Overview','Messages','Channels','Nearby nodes','Tracking','Weather','Operator Mode'].includes(group);
   tools.style.display=tools.hidden?'none':'grid';
 }
+// On a phone the tab strip scrolls sideways and fades at its right edge. The browser leaves a partly shown tab where it
+// is when it gets focus, so move it clear of the fade (the strip's scroll padding).
+$('tabs').addEventListener('focusin',event=>event.target.scrollIntoView({block:'nearest',inline:'nearest'}));
 function tab(group){
   selected=group;
   const settings=group==='Settings',readings=group==='Readings';

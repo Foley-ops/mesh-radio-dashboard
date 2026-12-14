@@ -19,6 +19,18 @@ def declared(selector, prop):
     return values[-1].strip() if values else None
 
 
+def media(query):
+    """The rules inside every @media block with exactly this condition, joined."""
+    blocks = []
+    for match in re.finditer(r"@media\s*" + re.escape(query) + r"\s*\{", STYLE):
+        depth, end = 1, match.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(STYLE[end], 0)
+            end += 1
+        blocks.append(STYLE[match.end():end - 1])
+    return "\n".join(blocks)
+
+
 class PageStyleTest(unittest.TestCase):
     def test_text_uses_each_systems_own_font(self):
         # Naming only Windows fonts left macOS on Helvetica and Courier and Linux on its fallback fonts.
@@ -90,6 +102,54 @@ class PageStyleTest(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertEqual(declared(selector, "background"), "var(--selected-bg)")
                 self.assertEqual(declared(selector, "border-color"), "var(--selected-line)")
+
+    def test_phone_layout_keeps_the_radio_name_and_shows_more_tabs(self):
+        phone = media("(max-width:620px)")
+        self.assertIn(".radio-field{flex:1 1 100%}", phone)
+        # The picker gets a row of its own, no longer capped at 19rem, and Add radio and Remove radio share the next.
+        self.assertIn(".radio-picker-row select{flex:1 1 100%;max-width:none}", phone)
+        self.assertIn(".radio-picker-row button{flex:1 1 0}", phone)
+        self.assertRegex(phone, r"\.workspace-nav \.tabs\{[^}]*(?<!-webkit-)mask-image:linear-gradient\(90deg,#000 calc\(100% - 32px\),transparent\)")
+        self.assertIn('.workspace-nav .tabs::after{content:"";flex:0 0 24px}', phone)
+        self.assertIn(".telemetry-tile header{flex-direction:column", media("(max-width:460px)"))
+
+    def test_a_focused_phone_tab_is_scrolled_clear_of_the_fade(self):
+        # Browsers leave a partly shown tab under the 32px fade when it gets keyboard focus.
+        self.assertRegex(media("(max-width:620px)"), r"\.workspace-nav \.tabs\{[^}]*scroll-padding-inline:32px")
+        self.assertIn("\n$('tabs').addEventListener('focusin',event=>event.target.scrollIntoView({block:'nearest',"
+                      "inline:'nearest'}));", PAGE)
+
+    def test_add_radio_form_fills_its_row(self):
+        self.assertEqual(declared(".radio-form-panel .row>label", "flex"), "1 1 8rem")
+        self.assertEqual(declared(".radio-form-panel .row>label:has(#radioAddress)", "flex"), "2 1 15rem")
+        # Every field and button in the form is one height.
+        self.assertRegex(STYLE, r"\n\.radio-form-panel :is\(input,select,button\)\{min-height:\d+px\}")
+        self.assertIn("\n.radio-form-panel :is(input,select){width:100%;min-width:0}", STYLE)
+        self.assertIn(".radio-form-panel .row>label:has(#radioLabel){flex-basis:100%}", media("(max-width:620px)"))
+
+    def test_command_form_checkboxes_sit_beside_their_text(self):
+        self.assertIn("\n:is(#fields,#advancedCommandFields) label:has(>input[type=checkbox]){display:flex;"
+                      "flex-direction:row-reverse;justify-content:flex-end;align-items:center", STYLE)
+
+    def test_channel_tables_line_up(self):
+        self.assertEqual(declared(".channel-manager thead th:last-child", "text-align"), "right")
+        self.assertEqual(declared(".channel-manager tbody td[colspan]", "text-align"), "left")
+        # The empty-table note comes after the right-aligned action cells, so it wins.
+        cells = [i for i, (selectors, body) in enumerate(RULES) if ".channel-manager tbody td:last-child" in selectors]
+        notes = [i for i, (selectors, body) in enumerate(RULES) if ".channel-manager tbody td[colspan]" in selectors]
+        self.assertLess(max(cells), min(notes))
+
+    def test_small_buttons_share_one_size(self):
+        shared = re.search(r"\n:is\(([^{]*)\)\{padding:5px 8px;font-size:\.82rem;line-height:1\.25\}", STYLE)
+        self.assertIsNotNone(shared)
+        listed = [selector.strip() for selector in shared.group(1).split(",")]
+        for selector in (".channel-thread>button.error", ".slot-list button", ".public-channel-result button",
+                         ".message-search-more", ".message-disclosure .row button", ".chat-tools button"):
+            self.assertIn(selector, listed)
+            # The shared size comes after each button's own rule, so it wins.
+            own = [m.start() for m in re.finditer(r"(?:^|[\n},])" + re.escape(selector) + r"[,{]", STYLE)
+                   if not shared.start() <= m.start() < shared.end()]
+            self.assertTrue(own and max(own) < shared.start(), selector)
 
 
 if __name__ == "__main__":
