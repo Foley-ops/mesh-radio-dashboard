@@ -103,6 +103,13 @@ class PageStyleTest(unittest.TestCase):
                 self.assertEqual(declared(selector, "background"), "var(--selected-bg)")
                 self.assertEqual(declared(selector, "border-color"), "var(--selected-line)")
 
+    def test_warning_and_poor_readings_say_so_in_words(self):
+        # A reading's state must not rest on colour alone.
+        for tone, word in (("warning", "Warning"), ("bad", "Poor")):
+            for reading in ("dd .reading", ".fleet-metric strong"):
+                with self.subTest(reading=reading, tone=tone):
+                    self.assertEqual(declared(f"{reading}[data-tone={tone}]::after", "content"), f'" · {word}"')
+
     def test_phone_layout_keeps_the_radio_name_and_shows_more_tabs(self):
         phone = media("(max-width:620px)")
         self.assertIn(".radio-field{flex:1 1 100%}", phone)

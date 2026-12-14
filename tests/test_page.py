@@ -316,17 +316,18 @@ class RemoteStatusPageTest(unittest.TestCase):
     def test_status_times_read_as_durations(self):
         code = "\n".join([
             page_code(r"(?ms)^const units=.*?^function responseValue\(.*?^\}"), function("overviewUptime"),
+            function("durationText"),
             """console.log(JSON.stringify({
               times:[['uptime',273600],['airtime',125],['rx_airtime',59],['uptime',0]]
                 .map(([key,value])=>responseValue(key,value)),
               battery:responseValue('bat',3900)===responseNumbers.format(3900)+' mV',
-              own:responseValue('uptime_secs',90)
+              own:[['uptime_secs',90],['tx_air_secs',3599],['rx_air_secs',3600]].map(([key,value])=>responseValue(key,value))
             }));""",
         ])
         result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
-        # The radio's own statistics keep their seconds.
-        self.assertEqual(json.loads(result.stdout), {"times": ["3d 4h", "2m", "59s", "0s"], "battery": True,
-                                                     "own": "90 s"})
+        # The radio's own statistics read as durations too. Below an hour they keep their seconds, so 90 s is not "1m".
+        self.assertEqual(json.loads(result.stdout), {"times": ["3d 4h", "2m 5s", "59s", "0s"], "battery": True,
+                                                     "own": ["1m 30s", "59m 59s", "1h 0m"]})
 
 
 class ExternalPowerPageTest(unittest.TestCase):
@@ -377,7 +378,8 @@ class ExternalPowerPageTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
     def test_external_power_skips_the_voltage_estimate(self):
         code = "\n".join([
-            page_code(r"(?m)^const responseNumbers=.*$"), function("isBatteryVoltage"), function("capacityTone"),
+            page_code(r"(?m)^const responseNumbers=.*$"), page_code(r"(?m)^const percentNumbers=.*$"),
+            function("percentText"), function("isBatteryVoltage"), function("capacityTone"),
             function("batteryReading"), function("storageFreePercent"), function("readingTone"),
             function("channelUseTone"), function("overviewLoRaReadings"), function("formatOverviewReading"),
             function("overviewUptime"), function("overviewMetrics"),
