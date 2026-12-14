@@ -433,7 +433,6 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .channel-manager tbody tr:where([data-slot]) th:first-child{white-space:nowrap}
 .channel-manager tbody td:last-child{text-align:right}
 .channel-manager :is(th,td) button{font-size:.82rem;padding:5px 8px;white-space:nowrap}
-.channel-slot-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
 .channel-slot-actions,.channel-saved-slots{display:inline-flex;flex-wrap:wrap;gap:4px}
 .channel-slot-actions{justify-content:flex-end}
 .channel-manager details{margin-top:9px}
@@ -1360,7 +1359,7 @@ main{padding-block:18px}
     <div class="channel-table-scroll" tabindex="0" role="region" aria-labelledby="channelSlotListHeading">
     <table aria-labelledby="channelSlotListHeading">
       <thead><tr><th scope="col">Slot</th><th scope="col">Channel</th><th scope="col">State</th>
-        <th scope="col"><div class="channel-slot-heading">Action<button id="readAllChannelSlots" type="button" title="Read and import all slots on this radio">Read All</button></div></th>
+        <th scope="col">Action</th>
       </tr></thead>
       <tbody id="channelSlotRows"></tbody>
     </table>
@@ -5076,7 +5075,7 @@ function renderChannelLibrary(){
   const empty=inventory.filter(slot=>slot.category==='empty').length;
   const unknown=capacity-loaded.length-empty;
   const checked=library.checked_at?new Date(library.checked_at).toLocaleTimeString():'';
-  $('scanChannelLibrary').disabled=$('readAllChannelSlots').disabled=Boolean(libraryTaskRadio)||libraryBusyFor(id)||!id;
+  $('scanChannelLibrary').disabled=Boolean(libraryTaskRadio)||libraryBusyFor(id)||!id;
   $('libraryAddForm').querySelector('button').disabled=Boolean(libraryTaskRadio)||libraryBusyFor(id)||!id;
   $('loadedChannelHeading').textContent='Loaded on '+radioName(id);
   $('savedChannelHeading').textContent='Saved channels for '+radioName(id);
@@ -5397,7 +5396,7 @@ $('libraryPlacementForm').onsubmit=async event=>{
     libraryPlacementStatus.textContent=result?.message||'Wait for the current radio operation to finish.';
   }
 };
-$('scanChannelLibrary').onclick=$('readAllChannelSlots').onclick=()=>runChannelLibrary(async radio=>{
+$('scanChannelLibrary').onclick=()=>runChannelLibrary(async radio=>{
   const library=await chatRequest('scan_channel_library',{},false,radio);
   if(!unverifiedChannelSlots(library)){
     pendingInitialChannelImports.delete(radio);

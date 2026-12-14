@@ -82,7 +82,7 @@ Conversations in **Messages** and **Operator Mode** follow the order MRT logs se
 
 ## Channels
 
-1. Select a radio and open **Channels**. Click **Read & import channels** or **Read All** to verify every slot and save restorable configurations to the library. Use the slot map and filters to find loaded or empty slots, or use **Read slot** to verify a single row. The primary slot is protected.
+1. Select a radio and open **Channels**. Click **Read & import channels** to verify every slot and save restorable configurations to the library. Use the slot map and filters to find loaded or empty slots, or use **Read slot** to verify a single row. The primary slot is protected.
 2. To fill an empty secondary slot, click **Add**, choose a saved or new channel, and confirm. You can also click **Load** beside a configuration under **Saved channels** and pick a destination.
 3. To free a slot, click **Remove** and confirm. The dashboard preserves the configuration and conversation. Click **Swap** to replace the channel with another saved configuration. Check the slot read-back after each write.
 4. For a configuration you want to keep for later, expand **Save a new channel**, enter its name and key as required, and click **Save to library**. Each radio has its own library. Reloading a saved channel restores its conversation even if the slot previously held another channel.
