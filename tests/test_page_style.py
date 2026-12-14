@@ -55,6 +55,42 @@ class PageStyleTest(unittest.TestCase):
             self.assertEqual(len(set(sizes.values())), 1, sizes)
             self.assertNotIn(None, sizes.values())
 
+    def test_background_glow_is_drawn_once(self):
+        # A glow sized by the page repeated below short pages and drew a hard line across the window.
+        background = declared("body", "background")
+        self.assertRegex(background, r"^radial-gradient\(ellipse [\d.]+rem [\d.]+rem at [^)]*\) no-repeat,var\(--bg\)$")
+        self.assertEqual(declared("html", "min-height"), "100%")
+
+    def test_disabled_buttons_do_not_light_up(self):
+        self.assertIsNone(declared("button:hover", "border-color"))
+        self.assertEqual(declared("button:hover:not(:disabled)", "border-color"), "var(--accent)")
+        self.assertEqual(declared("button.primary:hover:not(:disabled)", "background"), "#a6f3df")
+        # Remove radio and the other destructive buttons turn red, not mint.
+        destructive = re.search(r"\n:is\(#removeRadio,button\.error\):is\(:hover:not\(:disabled\),:focus-visible\)\{([^}]*)\}",
+                                STYLE)
+        self.assertIsNotNone(destructive)
+        self.assertIn("color:var(--bad)", destructive.group(1))
+
+    def test_the_radio_name_in_the_radios_table_has_no_hover_box(self):
+        # The name button has no border of its own; button:hover:not(:disabled) outranks .operations-radio button.
+        self.assertEqual(declared(".operations-radio button", "border-color"), "transparent")
+        self.assertEqual(declared(".operations-radio button:hover:not(:disabled)", "border-color"), "transparent")
+        self.assertEqual(declared(".operations-radio button:hover:not(:disabled)", "text-decoration"), "underline")
+
+    def test_state_and_selected_colours_are_defined_once(self):
+        for tone in ("good", "warning", "bad"):
+            self.assertEqual(declared(f"[data-tone={tone}]", "--tone"), f"var(--{tone})")
+            value = re.search(rf"--{tone}:(#[0-9a-f]+);", STYLE).group(1)
+            self.assertEqual(STYLE.count(value), 1, tone)
+        self.assertEqual(declared(".error", "color"), "var(--bad)")
+        self.assertEqual(declared("#notice.error", "background"), "var(--bad-bg)")
+        for selector in (".tabs button[aria-pressed=true]", "#operatorMode[aria-pressed=true]",
+                         "#addRadio[aria-expanded=true]", ".overview-actions button[aria-pressed=true]",
+                         ".nearby-views button[aria-pressed=true]"):
+            with self.subTest(selector=selector):
+                self.assertEqual(declared(selector, "background"), "var(--selected-bg)")
+                self.assertEqual(declared(selector, "border-color"), "var(--selected-line)")
+
 
 if __name__ == "__main__":
     unittest.main()
