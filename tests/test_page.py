@@ -10,6 +10,249 @@ from support import ROOT
 PAGE = (ROOT / "index.html").read_text("utf-8")
 
 
+class ReadableNamesPageTest(unittest.TestCase):
+    def run_node(self, *parts):
+        result = subprocess.run(["node", "-"], input="\n".join(parts), capture_output=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    @staticmethod
+    def readings_code():
+        return [page_code(r"(?ms)^const radioSettingHelpKeys=.*?^\}\);"),
+                page_code(r"(?m)^const pretty=.*$"), page_code(r"(?ms)^const units=.*?^function responseValue\(.*?^\}"),
+                function("overviewUptime"), function("durationText"), function("fieldLabel"), function("overviewReading")]
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_readings_show_plain_names_units_and_durations(self):
+        overview = [function(name) for name in ("storageFreePercent", "capacityTone", "readingTone", "channelUseTone",
+                                                "overviewLoRaReadings", "formatOverviewReading", "overviewMetrics")]
+        shown = self.run_node(*self.readings_code(), *overview, """console.log(JSON.stringify({
+          labels:['fw ver','max_channels','tx_air_secs','recv','queue_len','recv_errors','hopsAway','someNewField','new_field']
+            .map(fieldLabel),
+          durations:[['uptime_secs',93784],['tx_air_secs',12],['rx_air_secs',0],['uptimeSeconds',3660],['tx_air_secs',125]]
+            .map(([key,value])=>responseValue(key,value)),
+          meshtasticPower:overviewReading('tx_power',0,false),
+          meshcorePower:overviewReading('tx_power',0,true)===responseNumbers.format(0)+' dBm',
+          regions:[responseValue('region','EU_868'),responseValue('region','UNSET')],
+          values:[responseValue('repeat',false),responseValue('manual_add_contacts',true),responseValue('recv_errors',null)],
+          percents:[['channel_utilization',13.586667,13.59],['tx_air_utilization',0.028027777,0.03],['battery_percent',85,85],
+            ['storage_free',90,90],['tx_air_utilization',0.005,0.01],['tx_air_utilization',0,0]]
+            .map(([key,value,shown])=>responseValue(key,value)===shown.toLocaleString()+'%'),
+          readouts:[formatOverviewReading(13.586667,'%')===(13.59).toLocaleString()+'%',
+            formatOverviewReading(60,'%',true)==='\\u2248'+(60).toLocaleString()+'%',
+            formatOverviewReading(-112,' dBm')===responseNumbers.format(-112)+' dBm'],
+          tiny:[responseValue('airUtilTx',0.0041667),formatOverviewReading(0.0049,'%'),
+            ...overviewMetrics({data:{get_stats_radio:{data:{channel_utilization:0.0017}},
+              get_stats_core:{data:{tx_air_utilization:0.0049}}},battery:{}},false).map(([,shown])=>shown)]
+            .map(shown=>shown==='<'+(0.01).toLocaleString()+'%'),
+          units:[responseValue('adv_lat',40.5)===responseNumbers.format(40.5)+'\\u00b0',
+            responseValue('temperature',21.5)===responseNumbers.format(21.5)+' \\u00b0C',
+            responseValue('level',3720)===responseNumbers.format(3720)+' mV']
+        }));""")
+        self.assertEqual(shown, {
+            "labels": ["Protocol version", "Channel slots", "Time transmitting", "Packets received", "Packets waiting to send",
+                       "Receive errors", "Recorded hop count", "Some new field", "New field"],
+            "durations": ["1d 2h", "12s", "0s", "1h 1m", "2m 5s"],
+            # Meshtastic uses 0 for the region's default power. MeshCore's 0 dBm is a real setting.
+            "meshtasticPower": "Automatic", "meshcorePower": True,
+            "regions": ["EU 868", "Not set"],
+            "values": ["No", "Yes", "—"],
+            # Meshtastic reports up to seven decimals; two keep small values readable.
+            "percents": [True] * 6,
+            "readouts": [True] * 3,
+            # A value above zero never rounds down to 0%.
+            "tiny": [True] * 4,
+            # Degrees follow the number; other units come after a space.
+            "units": [True] * 3,
+        })
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_reading_cards_use_the_same_names_and_values(self):
+        stubs = """const document={createElement:tag=>({tag,textContent:'',className:'',dataset:{},children:[],
+          append(...items){this.children.push(...items)},setAttribute(){},replaceChildren(){this.children=[]}})};
+        function renderTelemetry(){}
+        function setMetricHelp(){}
+        const cards_shown=(data,charge,meshcore)=>{
+          const target=document.createElement('div');
+          renderRadioReadings(null,target,data,charge,meshcore);
+          return Object.fromEntries(target.children.map(box=>{
+            const list=box.children.find(child=>child.tag==='dl');
+            const rows=[];
+            for(let index=0;list&&index<list.children.length;index+=2)
+              rows.push([list.children[index].textContent,list.children[index+1].children[0].textContent]);
+            return [box.children[0].textContent,rows];
+          }));
+        };
+        const tones=(data,charge)=>{
+          const target=document.createElement('div');
+          renderRadioReadings(null,target,data,charge,true);
+          return target.children.flatMap(box=>box.children.filter(child=>child.tag==='dl')
+            .flatMap(list=>list.children.filter(child=>child.tag==='dd').map(value=>value.children[0].dataset.tone)));
+        };"""
+        shown = self.run_node(
+            *self.readings_code(), page_code(r"(?m)^const cards=.*$"), page_code(r"(?m)^const readingHealth=.*$"),
+            function("storageFreePercent"), function("capacityTone"), function("readingTone"), function("renderRadioReadings"),
+            stubs, """console.log(JSON.stringify({
+              meshcore:cards_shown({send_appstart:{data:{adv_lat:0,adv_lon:0,radio_sf:7,manual_add_contacts:false}},
+                send_device_query:{data:{'fw ver':9,max_channels:40}},
+                get_bat:{data:{level:3720,used_kb:100,total_kb:1000}},
+                get_stats_core:{data:{uptime_secs:93784,queue_len:0}},
+                get_stats_packets:{data:{recv:12345,recv_errors:null,newCounter:2}}},
+                {percent:60,estimated:true,tone:'good'},true),
+              located:cards_shown({send_appstart:{data:{adv_lat:0,adv_lon:-105.25}}},{percent:null,tone:'neutral'},true)
+                ['Node profile'],
+              meshtastic:cards_shown({send_appstart:{data:{region:'EU_868',tx_power:0}},
+                get_stats_core:{data:{tx_air_utilization:0.0280278}}},{percent:null,tone:'neutral'},false),
+              tones:tones({get_bat:{data:{level:3300}},get_stats_radio:{data:{last_rssi:-120,last_snr:-12,noise_floor:-110}},
+                get_stats_packets:{data:{recv:5}}},{percent:15,estimated:true,tone:'warning'})
+            }));""")
+        self.assertEqual(shown["meshcore"], {
+            # MeshCore reports 0, 0 when the radio has no position.
+            "Node profile": [["Latitude", "—"], ["Longitude", "—"], ["Spreading factor", "7"],
+                             ["Add contacts manually", "No"]],
+            "Firmware and hardware": [["Protocol version", "9"], ["Channel slots", "40"]],
+            "Battery and storage": [["Battery voltage", "3,720 mV"], ["Battery charge (est.)", "≈60%"],
+                                    ["Storage used", "100 KB"], ["Total storage", "1,000 KB"], ["Storage available", "90%"]],
+            "Radio signal": [],
+            "System health": [["Uptime", "1d 2h"], ["Packets waiting to send", "0"]],
+            # A field the page has no name for yet reads like one in the radio responses.
+            "Packet activity": [["Packets received", "12,345"], ["Receive errors", "—"], ["New counter", "2"]],
+        })
+        # One zero alone is a real place on the equator or the prime meridian.
+        self.assertEqual(shown["located"], [["Latitude", "0°"], ["Longitude", "-105.25°"]])
+        self.assertEqual(shown["meshtastic"]["Node profile"], [["Region", "EU 868"], ["Transmit power", "Automatic"]])
+        self.assertEqual(shown["meshtastic"]["System health"], [["Transmit airtime", "0.03%"]])
+        # Each value carries its health for the status pill colours; plain values stay neutral.
+        self.assertEqual(shown["tones"], ["warning", "warning", "bad", "warning", "neutral", "neutral"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_radio_responses_use_the_same_rules_as_the_readings(self):
+        stubs = """const element=()=>({textContent:'',className:'',hidden:false,open:false,dataset:{},children:[],
+          append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},setAttribute(){}});
+        const document={createElement:element},elements={};
+        const $=id=>elements[id]??=element();
+        function setIndicator(){}
+        function setMetricHelp(){}
+        let activeRadio='';
+        const respond=(radio,event,data)=>{
+          activeRadio=radio;
+          radioResponses.set(radio,{action:'send_appstart',command:'Node profile',radio:'Radio',result:{event,data}});
+          renderRadioResponse();
+          const list=$('responseBody').children[0],rows=[];
+          for(let index=0;index<list.children.length;index+=2)rows.push([list.children[index].textContent,list.children[index+1].children[0]]);
+          // Render again: Raw JSON is built from the saved reply, which the card must not change.
+          renderRadioResponse();
+          return {rows,raw:JSON.parse($('response').textContent).data};
+        };"""
+        shown = self.run_node(*self.readings_code(), function("responseFields"), function("renderRadioResponse"), stubs,
+                              """console.log(JSON.stringify({
+              meshcore:respond('meshcore:usb:COM4','self_info',{adv_lat:0,adv_lon:0,tx_power:0}),
+              meshtastic:respond('meshtastic:usb:COM5','self_info',{region:'UNSET',tx_power:0})
+            }));""")
+        # The card reads like the readings; Raw JSON still shows what the radio sent.
+        self.assertEqual(shown["meshcore"]["rows"], [["Latitude", "—"], ["Longitude", "—"],
+                                                     ["Transmit power", "0 dBm"]])
+        self.assertEqual(shown["meshcore"]["raw"], {"adv_lat": 0, "adv_lon": 0, "tx_power": 0})
+        self.assertEqual(shown["meshtastic"]["rows"], [["Region", "Not set"], ["Transmit power", "Automatic"]])
+        self.assertEqual(shown["meshtastic"]["raw"], {"region": "UNSET", "tx_power": 0})
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_overview_tiles_never_round_a_reading_down_to_zero(self):
+        shown = self.run_node(
+            page_code(r"(?m)^const responseNumbers=.*$"), page_code(r"(?m)^const percentNumbers=.*$"),
+            function("percentText"), page_code(r"(?m)^const readingHealth=.*$"), function("addTelemetryTile"),
+            """const element=()=>({textContent:'',children:[],dataset:{},style:{setProperty(){}},classList:{toggle(){}},
+              setAttribute(){},append(...children){this.children.push(...children)}});
+            const document={createElement:element},tiles=[],target={append(tile){tiles.push(tile)}};
+            function setMetricHelp(){}
+            const values=[[0.0017,'<'+(0.01).toLocaleString()],[0.0049,'<'+(0.01).toLocaleString()],[0.005,(0.01).toLocaleString()],
+              [0,(0).toLocaleString()],[13.586667,(13.59).toLocaleString()],[85,(85).toLocaleString()]];
+            for(const [value] of values)addTelemetryTile(target,{title:'Transmit airtime',value,unit:'%',fill:value});
+            addTelemetryTile(target,{title:'Packets received',value:12345.5});
+            console.log(JSON.stringify([...tiles.slice(0,-1).map((tile,index)=>{
+              const number=tile.children[1];
+              return number.textContent===values[index][1]&&number.children[0].textContent==='%';
+            }),tiles.at(-1).children[1].textContent===(12345.5).toLocaleString()]));""")
+        self.assertEqual(shown, [True] * 7)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_command_fields_use_plain_names_and_mark_only_optional_values(self):
+        shown = self.run_node(
+            page_code(r"(?m)^const pretty=.*$"), function("parameterType"), page_code(r"(?ms)^const parameterLabels=.*?\};"),
+            function("bindCommandForm"),
+            """const element=tag=>({tag,textContent:'',type:tag==='input'?'text':undefined,append(child){this.input=child}});
+            const document={createElement:element},radioName=()=>'Desk MC';
+            class Option{constructor(text,value){this.text=text;this.value=value;}}
+            const shown=[],select={replaceChildren(...options){this.value=options[0]?.value}};
+            const fields={replaceChildren(){shown.length=0},append(label){shown.push(label)}};
+            const commands=[
+              {id:'send_advert',group:'Radio actions',params:[{name:'flood',type:"<class 'bool'>",default:false,required:false}]},
+              {id:'set_tx_power',group:'Settings',params:[{name:'val',type:"<class 'int'>",default:null,required:true}]},
+              {id:'set_time',group:'Settings',params:[{name:'val',type:"<class 'int'>",default:null,required:true}]},
+              {id:'set_custom_var',group:'Settings',params:[{name:'key',type:"<class 'inspect._empty'>",default:null,required:true},
+                {name:'value',type:"<class 'inspect._empty'>",default:null,required:true}]},
+              {id:'set_manual_add_contacts',group:'Settings',params:[{name:'manual_add_contacts',type:"<class 'bool'>",
+                default:null,required:true}]},
+              {id:'get_contacts',group:'Contacts',params:[{name:'lastmod',type:"<class 'inspect._empty'>",default:0,required:false},
+                {name:'timeout',type:"<class 'inspect._empty'>",default:5,required:false},
+                {name:'path_hash',type:'',default:true,required:false}]},
+              {id:'remove_contact',group:'Contacts',params:[{name:'key',type:'bytes | str | typing.Dict[str, typing.Any]',
+                default:null,required:true}]},
+              {id:'send_chan_msg',group:'Channels and messages',params:[{name:'chan',type:"<class 'int'>",default:null,required:true},
+                {name:'msg',type:"<class 'str'>",default:null,required:true},
+                {name:'timestamp',type:'int | bytes | None',default:null,required:false}]},
+              {id:'set_channel',group:'Channels and messages',params:[
+                {name:'channel_secret',type:"<class 'bytes'>",default:null,required:false}]}];
+            const show=bindCommandForm(select,fields,{}),labels={};
+            for(const command of commands){
+              show(command.group);
+              select.value=command.id;
+              select.onchange();
+              labels[command.id]=shown.map(label=>[label.textContent,label.input.type]);
+            }
+            console.log(JSON.stringify(labels));""")
+        self.assertEqual(shown, {
+            # A checkbox can always be left unticked, so it has no "(optional)" note.
+            "send_advert": [["Via repeaters (flood)", "checkbox"]],
+            # A name for one command comes before the shared one.
+            "set_tx_power": [["Transmit power (dBm)", "number"]],
+            "set_time": [["Time in Unix seconds", "number"]],
+            "set_custom_var": [["Variable name", "text"], ["Value", "text"]],
+            "set_manual_add_contacts": [["Add contacts manually", "checkbox"]],
+            "get_contacts": [["Changed since, in Unix seconds (optional)", "number"],
+                             ["Timeout in seconds (optional)", "number"], ["Path hash", "checkbox"]],
+            "remove_contact": [["Contact public key", "text"]],
+            # Channel slots name the radio, as before.
+            "send_chan_msg": [["Channel slot on Desk MC", "number"], ["Message", "text"],
+                              ["Timestamp in Unix seconds (optional)", "number"]],
+            "set_channel": [["Shared key (optional)", "password"]],
+        })
+
+    def test_counts_use_the_singular_for_one(self):
+        for phrase in ("const imported=()=>'Imported '+count+(count===1?' message.':' messages.');",
+                       "(count===1?' message':' messages')+' before the inbox read",
+                       "(unread===1?' slot is':' slots are')", "(channelCount===1?' channel and ':' channels and ')",
+                       "(contactCount===1?' contact.':' contacts.')", "(count===1?' channel imported.':' channels imported.')",
+                       "(library.saved.length===1?' channel':' channels')+' in the library.'"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, PAGE)
+        self.assertNotRegex(PAGE, r"'Imported '\+count\+' messages|\+' slots are unverified|\+' channels and '")
+
+    def test_buttons_and_guides_use_the_same_names(self):
+        guide = (ROOT / "USER-GUIDE.md").read_text("utf-8")
+        readme = (ROOT / "README.md").read_text("utf-8")
+        # Operator Mode and Messages both call the inbox button Import inbox.
+        self.assertIn('<button type="button" data-action="receive">Import inbox</button>', PAGE)
+        self.assertIn("operatorAction(pane,'Importing inbox…',()=>receiveInbox(false,id))", PAGE)
+        self.assertIn('<button id="updateCheck" type="button">Check for updates</button>', PAGE)
+        self.assertIn('<option value="">Find radios first</option>', PAGE)
+        for name, text in (("page", PAGE), ("user guide", guide), ("README", readme)):
+            with self.subTest(document=name):
+                self.assertNotIn("Read inbox", text)
+                self.assertNotIn("Check for Updates", text)
+                self.assertNotIn("Scan for devices", text)
+
+
 class PageTest(unittest.TestCase):
     def test_every_api_call_sends_the_access_key(self):
         # Only the sign-in request and the street map check may skip api(), which adds X-Mesh-Token to every request.
