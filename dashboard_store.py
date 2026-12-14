@@ -533,10 +533,14 @@ class DashboardStore:
 
     def remove_profile(self, radio):
         """Remove the profile while keeping its inbox and saved channel data."""
+        return self.take_profile(radio)[0]
+
+    def take_profile(self, radio):
+        """Remove the profile as remove_profile does. Return the revision and whether this call removed it."""
         def edit(state, db):
             profiles = state["profiles"]
             if radio not in profiles:
-                return
+                return False
             del profiles[radio]
             pending = state.get("pending_channel_imports", [])
             if radio in pending:
@@ -549,7 +553,8 @@ class DashboardStore:
                     preferences.pop(SELECTED_RADIO)
                 else:
                     preferences[SELECTED_RADIO] = fallback
-        return self.update_with_db(edit)[0]
+            return True
+        return self.update_with_db(edit)
 
     def set_channel_scope(self, radio, slot, name, scope):
         def edit(state):

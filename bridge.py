@@ -1571,11 +1571,13 @@ async def save_action_result(key, action, args, result):
 async def remove_radio_profile(key):
     endpoint = key[1:]
     radio_id = ":".join(key)
+    # Take the profile out of the shared list at once. Closing the radio still waits for its turn, and leaves the
+    # radio connected if it was added again meanwhile. Only the removal that took the profile out records it.
+    _, taken = await asyncio.to_thread(dashboard.take_profile, radio_id)
+    removed = await radio_was_removed(key)
     async with locks.setdefault(endpoint, asyncio.Lock()):
-        direct_trace_routes.pop(key, None)
-        already_removed = await radio_was_removed(key)
-        await asyncio.to_thread(dashboard.remove_profile, radio_id)
         if await radio_was_removed(key):
+            direct_trace_routes.pop(key, None)
             pending_meshcore_messages.pop(key, None)
             target = connection_targets.get(endpoint)
             if target is not None and target.key == key:
@@ -1587,8 +1589,11 @@ async def remove_radio_profile(key):
             except Exception as error:
                 print(f"Removed radio cleanup failed: {type(error).__name__}", file=sys.stderr, flush=True)
             diagnostics.forget(key)
-            if not already_removed:
+            if taken:
                 record_connection_event(key, "removed")
+        elif removed:
+            # The radio was added again while this removal waited for its turn. Keep it and its connection.
+            raise RuntimeError("This radio was added again while it was being removed.")
         return await asyncio.to_thread(dashboard.snapshot)
 
 

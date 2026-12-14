@@ -1785,6 +1785,115 @@ class RemoveRadioTest(BluetoothRetryHarness):
             self.assertEqual(bridge.connection_targets[self.KEY[1:]].key, self.KEY)
             self.assertFalse(self.opened[0].closed)
 
+    def update(self, **request):
+        """Change the shared dashboard data the way the page does."""
+        replies = []
+        handler = bridge.Handler.__new__(bridge.Handler)
+        handler.path = "/api/dashboard-state"
+        handler.reply = lambda data, status=200: replies.append((status, data))
+        handler.apply_request(request)
+        return replies[0]
+
+    def hold_radio(self):
+        """Hold the radio with a long request, such as a channel library scan. Set the returned event to end it."""
+        free, held = threading.Event(), threading.Event()
+
+        async def long_request():
+            async with bridge.locks.setdefault(self.KEY[1:], asyncio.Lock()):
+                held.set()
+                while not free.is_set():
+                    await asyncio.sleep(0.01)
+
+        holding = asyncio.run_coroutine_threadsafe(long_request(), self.loop)
+        self.assertTrue(held.wait(2))
+        self.addCleanup(lambda: (free.set(), holding.result(2)))
+        return free
+
+    def test_a_radio_added_again_while_its_removal_waits_is_kept(self):
+        store = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+        store.set_profile(self.RADIO, "Desk")
+        with mock.patch.object(bridge, "dashboard", store):
+            self.assertEqual(self.request()[0], 200)
+            free = self.hold_radio()
+            bridge.REQUEST_TIMEOUT = 0.3
+            status, reply = self.update(op="remove_profile", id=self.RADIO, confirm=True)
+            self.assertEqual((status, reply["error"]),
+                             (504, "The radio is busy. Removal will finish when it becomes available."))
+            # The profile leaves the shared list at once, so the page and other browsers can add it again.
+            self.assertEqual(store.snapshot()["profiles"], {})
+            self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk again")[0], 200)
+
+            async def after_the_removal():
+                async with bridge.locks[self.KEY[1:]]:
+                    pass
+
+            turn = asyncio.run_coroutine_threadsafe(after_the_removal(), self.loop)
+            free.set()
+            turn.result(2)
+            self.assertEqual(store.snapshot()["profiles"], {self.RADIO: "Desk again"})
+            self.assertFalse(store.is_profile_removed(self.RADIO))
+            self.assertFalse(self.opened[0].closed)
+            self.assertEqual(bridge.connection_targets[self.KEY[1:]].key, self.KEY)
+            bridge.REQUEST_TIMEOUT = 5
+            self.assertEqual(self.request()[0], 200)
+            self.assertEqual(len(self.started), 1)
+
+    def test_a_removal_overtaken_by_adding_the_radio_again_says_so(self):
+        store = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+        store.set_profile(self.RADIO, "Desk")
+        with mock.patch.object(bridge, "dashboard", store):
+            self.assertEqual(self.request()[0], 200)
+            free = self.hold_radio()
+            removal = []
+            remover = threading.Thread(
+                target=lambda: removal.append(self.update(op="remove_profile", id=self.RADIO, confirm=True)))
+            remover.start()
+            self.wait_until(lambda: store.is_profile_removed(self.RADIO))
+            self.assertEqual(self.update(op="profile", id=self.RADIO, label="Desk")[0], 200)  # Another browser
+            free.set()
+            remover.join(5)
+            self.assertEqual(removal, [(400, {"error": "This radio was added again while it was being removed."})])
+            self.assertEqual(store.snapshot()["profiles"], {self.RADIO: "Desk"})
+            self.assertFalse(self.opened[0].closed)
+            # A profile that was never saved has nothing to remove, so that isn't reported as added again.
+            unsaved = ":".join(("meshcore", *self.KEY[1:]))
+            self.assertEqual(self.update(op="remove_profile", id=unsaved, confirm=True)[0], 200)
+            self.assertFalse(self.opened[0].closed)
+
+    def test_two_removals_waiting_together_record_one_removal(self):
+        # Two browsers press Remove at almost the same time while a long request holds the radio.
+        store = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+        store.set_profile(self.RADIO, "Desk")
+        with mock.patch.object(bridge, "dashboard", store):
+            self.assertEqual(self.request()[0], 200)
+            free = self.hold_radio()
+            # Each removal may look at the saved list before the other one writes to it.
+            is_removed, update, reads, both_read = store.is_profile_removed, store.update_with_db, [], threading.Event()
+
+            def read(radio):
+                reads.append(radio)
+                if len(reads) >= 2:
+                    both_read.set()
+                return is_removed(radio)
+
+            def write(edit):
+                both_read.wait(0.5)
+                return update(edit)
+
+            async def remove_twice():
+                return await asyncio.gather(bridge.remove_radio_profile(self.KEY), bridge.remove_radio_profile(self.KEY))
+
+            with mock.patch.object(store, "is_profile_removed", read), mock.patch.object(store, "update_with_db", write):
+                removals = asyncio.run_coroutine_threadsafe(remove_twice(), self.loop)
+                self.wait_until(lambda: is_removed(self.RADIO) and len(reads) >= 2)
+                free.set()
+                snapshots = removals.result(5)
+            self.assertEqual([snapshot["profiles"] for snapshot in snapshots], [{}, {}])
+            self.assertTrue(self.opened[0].closed)
+            self.wait_until(lambda: not bridge.connection_log_tasks)
+            events = [entry["event"] for entry in store.connection_history(self.RADIO)]
+            self.assertEqual(events.count("removed"), 1, events)
+
 
 class RetryTest(BluetoothRetryHarness):
     """Dropped Bluetooth links reconnect through connect(), the one place connections start."""

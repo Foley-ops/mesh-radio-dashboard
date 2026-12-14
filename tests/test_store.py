@@ -290,6 +290,8 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(state["preferences"], {SELECTED_RADIO: other, listen: "false"})
         self.assertTrue(self.store.is_profile_removed(RADIO))
         self.assertEqual(self.store.remove_profile(RADIO), removed_revision)
+        # Only the call that took the profile out says so.
+        self.assertEqual(self.store.take_profile(RADIO), (removed_revision, False))
 
         self.store.set_profile(RADIO, "Desk again")
         self.assertFalse(self.store.is_profile_removed(RADIO))
