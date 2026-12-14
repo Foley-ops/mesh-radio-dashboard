@@ -74,6 +74,23 @@ class PageTest(unittest.TestCase):
                 self.assertNotIn("Read All", text)
                 self.assertIn("**Read & import channels**", text)
 
+    def test_advert_help_points_to_radio_actions_and_operator_mode(self):
+        # Messages has no Send advert button. It is under Radio actions and in each Operator Mode pane.
+        advert_help = page_code(r"<p>To announce a MeshCore radio.*?</p>")
+        self.assertIn("open <strong>Radio actions</strong>, and click <strong>Send advert</strong> under "
+                      "<strong>Advertise this node</strong>", advert_help)
+        self.assertIn("<strong>Relay through repeaters</strong>", advert_help)
+        self.assertIn("In <strong>Operator Mode</strong>, click <strong>Send advert</strong> below that radio’s message box",
+                      advert_help)
+        self.assertNotIn("below its message box", advert_help)
+        # The help names the labels these controls really have.
+        for label in ('<h3 id="advertActionHeading" data-metric-help="advertise">Advertise this node</h3>', "> Relay through repeaters</label>",
+                      '<button id="sendRadioAdvert" type="submit" class="primary">Send advert</button>',
+                      '<button type="button" data-action="advert" hidden>Send advert</button>',
+                      '<option value="nearby">Nearby only (zero hop)</option>',
+                      '<option value="flood">Via repeaters (flood)</option>'):
+            self.assertIn(label, PAGE)
+
 
 def page_code(pattern):
     found = re.search(pattern, PAGE)
