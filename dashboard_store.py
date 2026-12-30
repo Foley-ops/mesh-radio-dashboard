@@ -136,6 +136,8 @@ class DashboardStore:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        # The names of radios removed since startup. A connection attempt can still end after its radio is removed.
+        self.removed_labels = {}
         self._tracking_purge_at = 0
         self._weather_purge_at = 0
         initial = {"profiles": {}, "preferences": {}, "inboxes": {}, "migrations": []}
@@ -285,7 +287,8 @@ class DashboardStore:
             raw, = db.execute("SELECT value FROM dashboard").fetchone()
             prior = db.execute("""SELECT label, event, detail, time FROM connection_history
                 WHERE radio=? ORDER BY time DESC, id DESC LIMIT 1""", (radio,)).fetchone()
-            label = json.loads(raw)["profiles"].get(radio, prior[0] if prior else radio)
+            label = (json.loads(raw)["profiles"].get(radio) or self.removed_labels.get(radio)
+                     or (prior[0] if prior else radio))
             # Background reads may keep trying an unavailable radio. Keep one recent entry for the same failure.
             if (event == "failed" and prior and prior[:3] == (label, event, detail)
                     and 0 <= timestamp - prior[3] < 60_000):
@@ -541,7 +544,7 @@ class DashboardStore:
             profiles = state["profiles"]
             if radio not in profiles:
                 return False
-            del profiles[radio]
+            self.removed_labels[radio] = profiles.pop(radio)
             pending = state.get("pending_channel_imports", [])
             if radio in pending:
                 pending.remove(radio)

@@ -143,6 +143,14 @@ class StoreTest(unittest.TestCase):
                                       "event": "failed", "detail": "Adapter unavailable", "time": 2500})
         self.assertEqual(self.store.connection_history(RADIO), [history[0], *history[2:]])
 
+    def test_connection_history_names_a_radio_removed_during_its_first_connection(self):
+        self.store.set_profile(RADIO, "Desk radio")
+        self.store.take_profile(RADIO)
+        self.store.record_connection_event(RADIO, "failed", "Radio not found")
+        self.store.record_connection_event(RADIO, "removed")
+        self.assertEqual({(entry["event"], entry["label"]) for entry in self.store.connection_history(RADIO)},
+                         {("failed", "Desk radio"), ("removed", "Desk radio")})
+
     def test_connection_history_limits_repeated_failures_without_hiding_new_incidents(self):
         self.store.record_connection_event(RADIO, "failed", "Port unavailable", occurred_at=1000)
         self.store.record_connection_event(RADIO, "failed", "Port unavailable", occurred_at=2000)
