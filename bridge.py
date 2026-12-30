@@ -2399,6 +2399,8 @@ class Handler(BaseHTTPRequestHandler):
                 public_key = request.get("node_id")
                 if not isinstance(public_key, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", public_key):
                     raise ValueError("Choose a saved MeshCore sensor with a full public key.")
+                if request.get("confirm") is not True:
+                    raise ValueError("Confirm this action before sending it to the radio.")
                 work = asyncio.run_coroutine_threadsafe(read_meshcore_weather(key, public_key.lower()), loop)
                 try:
                     return self.reply(work.result(timeout=45))

@@ -259,6 +259,24 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.request("POST", endpoint, {"node_id": "bad"},
             {"Content-Type": "application/json"})[0].status, 401)
 
+    def test_reading_a_nodes_weather_needs_confirmation(self):
+        asked = []
+
+        async def read(key, public_key):
+            asked.append(public_key)
+            return {"id": "meshcore:" + public_key}
+
+        headers = {"X-Mesh-Token": TOKEN, "Content-Type": "application/json"}
+        body = {"radio": "meshcore:usb:COM4", "node_id": "ab" * 32}
+        with mock.patch.object(bridge, "read_meshcore_weather", read):
+            for confirm in ({}, {"confirm": False}, {"confirm": "yes"}):
+                response, data = self.request("POST", "/api/weather", {**body, **confirm}, headers)
+                self.assertEqual(response.status, 400)
+                self.assertIn("Confirm", json.loads(data)["error"])
+            self.assertEqual(asked, [])
+            self.assertEqual(self.request("POST", "/api/weather", {**body, "confirm": True}, headers)[0].status, 200)
+        self.assertEqual(asked, ["ab" * 32])
+
     def test_tracking_requires_access_and_confirmed_history_removal(self):
         endpoint = "/api/tracking"
         tracker_id = "meshtastic:!10203040"

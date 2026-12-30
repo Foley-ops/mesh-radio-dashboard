@@ -405,6 +405,34 @@ class NodeMapPageTest(unittest.TestCase):
         self.assertIn("On MeshCore, the scan sends a discovery request that nearby nodes answer", PAGE)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_reading_weather_asks_before_transmitting(self):
+        code = "\n".join([function("weatherNearbyButton"), """
+            const log=[],activeRadio='mc',nodeMap=null,weatherHistory=[{id:'meshcore:ab'}],notice={};
+            let answer=false,saved=null;
+            const document={createElement:()=>({})},$=()=>notice,radioName=()=>'Desk';
+            const weatherNodeFor=()=>saved,trackingId=(kind,id)=>kind+':'+id;
+            const openWeatherNode=async id=>log.push(['open',id]);
+            const window={confirm:text=>{log.push(['confirm',text]);return answer;}};
+            const api=async(path,body,id)=>{log.push(['api',path,body,id]);return {id:'meshcore:ab'};};
+            (async()=>{
+              const results=[];
+              for(const [ok,known] of [[false,null],[true,null],[false,{id:'meshcore:ab'}]]){
+                log.length=0;answer=ok;saved=known;
+                await weatherNearbyButton({id:'ab',name:'Hilltop'},true).onclick();
+                results.push([...log]);
+              }
+              console.log(JSON.stringify(results));
+            })();"""])
+        result = subprocess.run(["node", "-"], input=code, capture_output=True, encoding="utf-8", check=True, timeout=30)
+        cancelled, accepted, viewed = json.loads(result.stdout)
+        self.assertEqual([entry[0] for entry in cancelled], ["confirm"])
+        self.assertTrue(cancelled[0][1].startswith("Read weather from Hilltop?\n\nDesk sends a telemetry request"))
+        self.assertEqual(accepted[1:], [["api", "/api/weather", {"node_id": "ab", "confirm": True}, "mc"],
+                                        ["open", "meshcore:ab"]])
+        # View weather only opens readings that are already saved.
+        self.assertEqual(viewed, [["open", "meshcore:ab"]])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
     def test_a_meshcore_scan_asks_before_transmitting(self):
         code = "\n".join([
             """const elements={},log=[];

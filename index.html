@@ -9301,9 +9301,10 @@ function weatherNearbyButton(node,core){
   button.onclick=async()=>{
     if(existing){nodeMap?.closePopup();await openWeatherNode(existing.id);return;}
     const receiver=activeRadio;
+    if(!window.confirm('Read weather from '+(node.name||node.id)+'?\n\n'+radioName(receiver)+' sends a telemetry request to this node. If it replies with weather readings, the dashboard asks it again about every 5 minutes.'))return;
     button.disabled=true;button.textContent='Requesting telemetry…';
     try{
-      const response=await api('/api/weather',{node_id:id.split(':')[1]},receiver);
+      const response=await api('/api/weather',{node_id:id.split(':')[1],confirm:true},receiver);
       nodeMap?.closePopup();await openWeatherNode(response.id);
       if(!weatherHistory.some(item=>item.id===response.id))$('weatherStatus').textContent='This node returned no weather measurements.';
     }catch(error){button.textContent='Retry weather';$('notice').textContent=error.message;return;}
