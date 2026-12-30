@@ -37,13 +37,13 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
 .radio-form-panel .row>label:has(#foundRadios){flex-basis:11rem}
 .radio-form-panel :is(input,select){width:100%;min-width:0}
 .radio-form-panel :is(input,select,button){min-height:42px}
-#updateDialog,#helpDialog,#meshCoreContactDialog,#operatorAdvertDialog{box-sizing:border-box;color:var(--text,#edf6fc);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 50px #000a}
+#updateDialog,#helpDialog,#meshCoreContactDialog,#roomJoinDialog,#operatorAdvertDialog{box-sizing:border-box;color:var(--text,#edf6fc);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 50px #000a}
 #updateDialog,#meshCoreContactDialog,#roomJoinDialog,#operatorAdvertDialog{width:min(480px,calc(100% - 32px));padding:22px}
 #updateDialog::backdrop,#helpDialog::backdrop,#meshCoreContactDialog::backdrop,#roomJoinDialog::backdrop,#operatorAdvertDialog::backdrop{background:rgba(5,10,15,.7)}
 #updateDialog h2,#meshCoreContactDialog h2,#roomJoinDialog h2,#operatorAdvertDialog h2{margin:0 0 12px}
 #roomJoinDialog:modal{overscroll-behavior:contain}
 #roomJoinDialog::backdrop{overflow:hidden;overscroll-behavior:contain}
-.room-management-dialog{width:min(570px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:20px;overscroll-behavior:contain;background:var(--surface);color:var(--text,#edf6fc);border:1px solid var(--line);border-radius:10px}
+.room-management-dialog{width:min(570px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:20px;overscroll-behavior:contain;background:var(--surface);color:var(--text,#edf6fc);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 50px #000a}
 .room-management-dialog::backdrop{background:rgba(5,10,15,.7);overflow:hidden;overscroll-behavior:contain}
 .room-management-dialog h2{margin:0 0 9px}.room-management-dialog h3{font-size:.95rem;margin:10px 0 5px}
 .room-management-dialog p{margin:8px 0}.room-management-dialog label{margin:8px 0}
@@ -58,7 +58,9 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
 #updateDialog [hidden],#meshCoreContactDialog [hidden]{display:none}
 #meshCoreContactNotice:empty{display:none}
 #helpDialog{width:min(650px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:0;overflow:hidden}
-#helpDialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+#helpDialog[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+#helpDialog>p{margin:0;padding:12px 20px 0}
+#helpDialog a{color:var(--accent)}
 .help-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
 .help-top h2,.help-top form{margin:0}
 .help-content{padding:16px 20px 20px;overflow:auto}
@@ -154,15 +156,15 @@ html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=maco
 .map-node:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:50%}
 .map-area{border:1.5px dashed #e8f1f7;border-radius:50%;background:rgba(169,189,201,.15);box-shadow:0 0 0 1px rgba(13,20,27,.4)}
 .map-ring-label{color:#d9f3e8;font-size:.75rem;white-space:nowrap;text-shadow:0 0 3px #0d141b,0 0 3px #0d141b,0 0 3px #0d141b}
-#nodeMap .leaflet-bar a{background:var(--surface);color:var(--text);border-bottom-color:var(--line)}
-#nodeMap .leaflet-bar a:hover,#nodeMap .leaflet-bar a:focus-visible{background:#233b43}
-#nodeMap:focus-visible,#nodeMap .leaflet-bar a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+:is(#nodeMap,#trackingMap) .leaflet-bar a{background:var(--surface);color:var(--text);border-bottom-color:var(--line)}
+:is(#nodeMap,#trackingMap) .leaflet-bar a:is(:hover,:focus-visible){background:#233b43}
+#nodeMap:focus-visible,#trackingMap:focus-visible,#nodeMap .leaflet-bar a:focus-visible,#trackingMap .leaflet-bar a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* The map's tiles cover its own outline, so the ring is drawn again above them. It follows the map's outline, which Leaflet hides after a mouse press. */
-#nodeMap:focus-visible::after{content:"";position:absolute;inset:0;z-index:1001;pointer-events:none;outline:inherit;outline-offset:-2px}
-#nodeMap .leaflet-bar a.leaflet-disabled{background:#101b24;color:#5d7383}
-#nodeMap .leaflet-control-attribution,#nodeMap .leaflet-control-scale-line{background:rgba(13,20,27,.85);color:#cfdde6}
-#nodeMap .leaflet-control-attribution a{color:var(--accent)}
-#nodeMap .leaflet-control-scale-line{border-color:#a9bdc9}
+#nodeMap:focus-visible::after,#trackingMap:focus-visible::after{content:"";position:absolute;inset:0;z-index:1001;pointer-events:none;outline:inherit;outline-offset:-2px}
+:is(#nodeMap,#trackingMap) .leaflet-bar a.leaflet-disabled{background:#101b24;color:#5d7383}
+:is(#nodeMap,#trackingMap) :is(.leaflet-control-attribution,.leaflet-control-scale-line){background:rgba(13,20,27,.85);color:#cfdde6}
+:is(#nodeMap,#trackingMap) .leaflet-control-attribution a{color:var(--accent)}
+:is(#nodeMap,#trackingMap) .leaflet-control-scale-line{border-color:#a9bdc9}
 #nodeMap .leaflet-popup-content-wrapper,#nodeMap .leaflet-popup-tip{background:var(--surface);color:var(--text);box-shadow:0 4px 18px rgba(0,0,0,.5)}
 #nodeMap .leaflet-popup-content-wrapper{border:1px solid var(--line)}
 #nodeMap .leaflet-popup-content{margin:12px 16px;min-width:13rem;font-size:.875rem;line-height:1.4}
@@ -959,6 +961,8 @@ main{padding-block:18px}
   main :is(button,select,input:not([type=checkbox],[type=radio])),
   #messenger .traffic-toolbar button,#messenger .message-reply,
   .operator-panel button:not(.primary,.emoji-trigger,.emoji-option){min-height:42px}
+  /* The class is repeated to outrank the heights above, so the round ? buttons stay round. */
+  main .section-help-button.section-help-button{min-width:44px;min-height:44px}
   summary{padding-block:8px}
 }
 @media(max-width:760px){
@@ -1036,6 +1040,7 @@ main{padding-block:18px}
 .tracking-dialog-fields{display:grid;gap:6px}
 #trackingDialog [hidden]{display:none}
 #trackingCandidate{width:100%;min-width:0}
+#trackingDialogNode{overflow-wrap:anywhere}
 .tracking-candidate-row{display:flex;align-items:end;gap:8px}
 .tracking-candidate-row>div{flex:1;min-width:0}
 @media(max-width:800px){.tracking-layout{grid-template-columns:1fr}.tracking-watchlist{grid-template-columns:repeat(auto-fit,minmax(175px,1fr));max-height:240px}}
@@ -1065,7 +1070,7 @@ main{padding-block:18px}
   :is(button[aria-pressed=true],button[aria-current=true],#addRadio[aria-expanded=true],.emoji-trigger[aria-expanded=true]){
     forced-color-adjust:none;background:Highlight!important;color:HighlightText!important;border-color:Highlight!important
   }
-  :is(button[aria-pressed=true],button[aria-current=true]) *{color:inherit!important}
+  :is(button[aria-pressed=true],button[aria-current=true]) *{color:inherit!important;background:transparent!important;border-color:currentColor!important}
   /* A focus ring outside a selected control sits on the page, and one drawn inside it sits on Highlight. The first rule
      names an id, so it outranks the second, which must be important. Drawn 4px in, the ring sits on the Highlight and
      not on the edge of the control. */
@@ -1074,7 +1079,7 @@ main{padding-block:18px}
   .channel-slot-map button[aria-current=true]:focus-visible{outline-color:HighlightText!important;outline-offset:-4px}
   .channel-manager tbody tr[data-selected]{outline:2px solid Highlight;outline-offset:-2px}
   /* A band in the page colour inside the map's ring keeps it visible against the frame and light tiles. */
-  #nodeMap:focus-visible::before{content:"";position:absolute;inset:2px;z-index:1001;pointer-events:none;outline:inherit;outline-offset:-2px;forced-color-adjust:none;outline-color:Canvas}
+  #nodeMap:focus-visible::before,#trackingMap:focus-visible::before{content:"";position:absolute;inset:2px;z-index:1001;pointer-events:none;outline:inherit;outline-offset:-2px;forced-color-adjust:none;outline-color:Canvas}
   button:disabled{color:GrayText;border-color:GrayText}
   .status::before,.switch-radio small[data-tone]::before,.snapshot::before,.telemetry-meter span,.telemetry-signal i.filled,
   .operator-traffic-bar-rx{forced-color-adjust:none;background:CanvasText}
@@ -3439,11 +3444,14 @@ async function checkStreetTiles(){
   }
   applyStreetMap();
 }
-function createNodeMap(){
+function mapOptions(){
   // Leaflet's zoom, fade and drag animations are the page's only motion; skip them when the system asks for less.
   const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
-  nodeMap=L.map('nodeMap',{scrollWheelZoom:false,worldCopyJump:true,zoomAnimation:!calm,fadeAnimation:!calm,
-    markerZoomAnimation:!calm,inertia:!calm}).setView([20,0],2);
+  return {scrollWheelZoom:false,worldCopyJump:true,zoomAnimation:!calm,fadeAnimation:!calm,markerZoomAnimation:!calm,
+    inertia:!calm};
+}
+function createNodeMap(){
+  nodeMap=L.map('nodeMap',mapOptions()).setView([20,0],2);
   nodeMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
   L.control.scale({imperial:false}).addTo(nodeMap);
   // Keyboard users go straight from a marker to its popup's Details button, instead of past every other marker.
@@ -8842,7 +8850,7 @@ function renderTrackingDetails(tracker){
 }
 function createTrackingMap(){
   if(typeof L==='undefined')return;
-  trackingMap=L.map('trackingMap',{scrollWheelZoom:false,worldCopyJump:true}).setView([20,0],2);
+  trackingMap=L.map('trackingMap',mapOptions()).setView([20,0],2);
   trackingMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
   L.control.scale({imperial:false}).addTo(trackingMap);
   trackingMapLayers=L.layerGroup().addTo(trackingMap);

@@ -214,9 +214,10 @@ class PageStyleTest(unittest.TestCase):
             self.assertIn(scroller, inside.group(1).split(","))
         self.assertEqual(declared("a:focus-visible", "outline"), "2px solid var(--accent)")
         # Map tiles cover the map's own outline, so the ring is drawn again above them.
-        self.assertEqual(declared("#nodeMap:focus-visible", "outline"), "2px solid var(--accent)")
-        self.assertEqual(declared("#nodeMap:focus-visible::after", "z-index"), "1001")
-        self.assertEqual(declared("#nodeMap:focus-visible::after", "outline"), "inherit")
+        for name in ("#nodeMap", "#trackingMap"):
+            self.assertEqual(declared(name + ":focus-visible", "outline"), "2px solid var(--accent)")
+            self.assertEqual(declared(name + ":focus-visible::after", "z-index"), "1001")
+            self.assertEqual(declared(name + ":focus-visible::after", "outline"), "inherit")
 
     def test_touch_screens_get_tall_controls(self):
         touch = media("(pointer:coarse)")
@@ -247,12 +248,28 @@ class PageStyleTest(unittest.TestCase):
         for marker in (".status::before", ".telemetry-meter span", ".operator-traffic-bar-rx", ".operator-traffic-bar-tx"):
             self.assertIn(marker, forced)
 
-    def test_map_skips_animations_when_asked_for_less_motion(self):
-        create = re.search(r"(?ms)^function createNodeMap\(\)\{.*?^\}", PAGE)
-        self.assertIsNotNone(create)
-        self.assertIn("const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;", create.group())
+    def test_maps_skip_animations_when_asked_for_less_motion(self):
+        options = re.search(r"(?ms)^function mapOptions\(\)\{.*?^\}", PAGE)
+        self.assertIsNotNone(options)
+        self.assertIn("const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;", options.group())
         for option in ("zoomAnimation", "fadeAnimation", "markerZoomAnimation", "inertia"):
-            self.assertIn(option + ":!calm", create.group())
+            self.assertIn(option + ":!calm", options.group())
+        self.assertEqual(re.findall(r"L\.map\(([^)]*\))", PAGE), ["'nodeMap',mapOptions()", "'trackingMap',mapOptions()"])
+
+    def test_every_dialog_uses_the_theme(self):
+        # A dialog that no rule names keeps the browser's own white border.
+        for tag, name in re.findall(r"(<dialog id=\"(\w+)\"[^>]*>)", PAGE):
+            with self.subTest(dialog=name):
+                selectors = ["#" + name] + ["." + item for item in re.findall(r"[\w-]+", " ".join(
+                    re.findall(r'class="([^"]*)"', tag)))]
+                self.assertIn("0 20px 50px #000a", [declared(selector, "box-shadow") for selector in selectors])
+
+    def test_help_keeps_the_user_guide_link_above_its_contents(self):
+        # The link has a row of its own. With only two rows, the first heading covered it and took its clicks.
+        rows = declared("#helpDialog[open]", "grid-template-rows")
+        self.assertEqual(rows, "auto auto minmax(0,1fr)")
+        dialog = re.search(r'(?s)<dialog id="helpDialog".*?</dialog>', PAGE).group()
+        self.assertLess(dialog.index('href="/user-guide"'), dialog.index('class="help-content"'))
 
 
 if __name__ == "__main__":
