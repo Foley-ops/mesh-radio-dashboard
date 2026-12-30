@@ -255,6 +255,9 @@ class ReadableNamesPageTest(unittest.TestCase):
         self.assertIn("operatorAction(pane,'Importing inbox…',()=>receiveInbox(false,id))", PAGE)
         self.assertIn('<button id="updateCheck" type="button">Check for updates</button>', PAGE)
         self.assertIn('<option value="">Find radios first</option>', PAGE)
+        for button in ("Save over the mesh", "Edit settings by USB"):
+            self.assertIn(">" + button + "</button>", PAGE)
+            self.assertIn("**" + button + "**", guide)
         for name, text in (("page", PAGE), ("user guide", guide), ("README", readme)):
             with self.subTest(document=name):
                 self.assertNotIn("Read inbox", text)
