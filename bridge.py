@@ -30,10 +30,11 @@ from serial.tools import list_ports
 from bluetooth_signal import BluetoothSignals, advertisement_rssi, bluetooth_radio
 from meshcore_ble import connect_meshcore_ble
 from meshcore_contacts import parse_contact, save_contact
-from meshcore_room_admin import read_room_admin, room_command_reply, send_room_command, verify_room_admin
+from meshcore_room_admin import (read_room_admin, room_command_reply, room_post_counters, send_room_command,
+                                 verify_room_admin)
 from meshcore_room_host import announce_room_host, configure_room_host, read_room_host, sync_room_host_clock
 from meshcore_room_remote_settings import RoomCommandTimeout, read_remote_room_settings, save_remote_room_settings
-from meshcore_rooms import (ROOM_ACTIONS, ROOM_SETTINGS_ACTIONS, RoomPostUnconfirmed, companion_clock, join_room,
+from meshcore_rooms import (ROOM_ACTIONS, ROOM_SETTINGS_ACTIONS, ROOM_TYPE, RoomPostUnconfirmed, companion_clock, join_room,
                             post_to_room, read_room_contacts,
                             room_name_from_roster, room_post_fields, room_public_key, validate_room_text,
                             validated_room_name)
@@ -1936,6 +1937,10 @@ async def execute_command(key, action, args):
                 raise RuntimeError(f"No reply from {remote_name(device, params.get('contact'))}. Check that it is in "
                                    "range and saved in this radio’s contacts. Repeaters and room servers answer only "
                                    "radios that have logged in.")
+            contact = device.contacts.get(str(params.get("contact") or "").strip().lower()) or {}
+            if name == "req_status_sync" and isinstance(result, dict) and contact.get("type") == ROOM_TYPE:
+                counters = room_post_counters(result.get("rx_airtime"))
+                result = {field: value for field, value in result.items() if field != "rx_airtime"} | counters
             return {"event": REMOTE_REQUESTS[name], "data": result if isinstance(result, dict) else {"readings": result}}
         if not isinstance(result, dict):
             # Some readings, such as get_path_hash_mode, return a bare value instead of an event.

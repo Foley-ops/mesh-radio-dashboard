@@ -2316,9 +2316,11 @@ if(completedUpdate){
 const units={level:'mV',battery_mv:'mV',noise_floor:'dBm',last_rssi:'dBm',last_snr:'dB',radio_freq:'MHz',radio_bw:'kHz',tx_power:'dBm',max_tx_power:'dBm',used_kb:'KB',total_kb:'KB',uptime_secs:'s',tx_air_secs:'s',rx_air_secs:'s'};
 Object.assign(units,{adv_lat:'°',adv_lon:'°',latitude:'°',longitude:'°',altitude:'m',altitudeHae:'m',
   altitudeGeoidalSeparation:'m',snr:'dB',rssi:'dBm',remote_snr:'dB',uptimeSeconds:'s',voltage:'V',
-  temperature:'°C',barometricPressure:'hPa'});
+  temperature:'°C',barometricPressure:'hPa',noise_floor_dbm:'dBm',last_rssi_dbm:'dBm',last_snr_db:'dB'});
 const radioResponses=new Map();
 const responseLabels={
+  uptime_seconds:'Uptime',airtime_seconds:'Time transmitting',noise_floor_dbm:'Noise floor',
+  last_rssi_dbm:'Last packet RSSI',last_snr_db:'Last packet SNR',
   adv_lat:'Latitude',adv_lon:'Longitude',adv_name:'Name',battery_mv:'Battery voltage',channel_idx:'Channel slot',
   chan:'Channel slot',channel_utilization:'Channel use',error_code:'Error code',hw_model:'Hardware model',
   last_advert:'Last advertisement',last_rssi:'Last packet RSSI',last_snr:'Last packet SNR',
@@ -2351,7 +2353,7 @@ Object.assign(responseLabels,{altitudeHae:'Altitude above ellipsoid',airUtilTx:'
 Object.assign(responseLabels,{pubkey_pre:'Public key prefix',bat:'Battery voltage',tx_queue_len:'Packets waiting to send',
   nb_recv:'Packets received',nb_sent:'Packets sent',recv_flood:'Flood packets received',recv_direct:'Direct packets received',
   sent_flood:'Flood packets sent',sent_direct:'Direct packets sent',flood_dups:'Duplicate flood packets',
-  direct_dups:'Duplicate direct packets',full_evts:'Times the send queue was full',recv_errors:'Receive errors',
+  direct_dups:'Duplicate direct packets',full_evts:'Error flags',recv_errors:'Receive errors',
   airtime:'Time transmitting',rx_airtime:'Time receiving',uptime:'Uptime'});
 Object.assign(units,{bat:'mV'});
 // MeshCore's Tuning settings reading gives both values multiplied by 1000, as Set tuning takes them. The settings
@@ -2362,7 +2364,8 @@ const responsePercent=new Set(['reported_battery_percent','battery_percent','sto
   'batteryLevel','channelUtilization','airUtilTx','relativeHumidity']);
 // Times in seconds that read better as durations ("3d 4h", or "1m 30s" below an hour): a MeshCore node's status reply
 // and the radio's own statistics.
-const responseDurations=new Set(['uptime','airtime','rx_airtime','uptime_secs','tx_air_secs','rx_air_secs','uptimeSeconds']);
+const responseDurations=new Set(['uptime','airtime','rx_airtime','uptime_secs','tx_air_secs','rx_air_secs','uptimeSeconds',
+  'uptime_seconds','airtime_seconds']);
 const responseNumbers=new Intl.NumberFormat(undefined,{maximumFractionDigits:7});
 function responseDate(value){
   const date=new Date(value*1000);
@@ -2412,7 +2415,8 @@ function responseFields(data){
   fields.className='response-fields';
   for(const [key,value] of Object.entries(data)){
     const label=document.createElement('dt'),detail=document.createElement('dd');
-    label.textContent=fieldLabel(key);
+    // A contact's type is a number. A sensor reading's type is a word, such as voltage.
+    label.textContent=key==='type'&&typeof value==='string'?'Sensor type':fieldLabel(key);
     const helpKey=radioSettingHelpKeys[key];
     if(helpKey)setMetricHelp(label,helpKey,label.textContent);
     detail.append(responseValue(key,value));

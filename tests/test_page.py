@@ -157,6 +157,15 @@ class ReadableNamesPageTest(unittest.TestCase):
         self.assertEqual(shown["meshtastic"]["raw"], {"region": "UNSET", "tx_power": 0})
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_room_status_uses_the_same_names_and_units(self):
+        shown = self.run_node(*self.readings_code(), """console.log(JSON.stringify(
+            [['uptime_seconds',90000],['airtime_seconds',75],['noise_floor_dbm',-110],['last_rssi_dbm',-90],['last_snr_db',7],
+              ['full_evts',4]].map(([key,value])=>[fieldLabel(key),responseValue(key,value)])));""")
+        self.assertEqual(shown, [["Uptime", "1d 1h"], ["Time transmitting", "1m 15s"], ["Noise floor", "-110 dBm"],
+                                 ["Last packet RSSI", "-90 dBm"], ["Last packet SNR", "7 dB"], ["Error flags", "4"]])
+        self.assertIn("key==='type'&&typeof value==='string'?'Sensor type':fieldLabel(key)", function("responseFields"))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
     def test_overview_tiles_never_round_a_reading_down_to_zero(self):
         shown = self.run_node(
             page_code(r"(?m)^const responseNumbers=.*$"), page_code(r"(?m)^const percentNumbers=.*$"),

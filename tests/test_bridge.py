@@ -829,6 +829,25 @@ class ExecuteTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"^No reply from contact cdcdcdcdcdcd\."):
                 asyncio.run(bridge.execute(key, "req_status_sync", {"contact": "cd" * 32}))
 
+    def test_a_room_servers_post_counters_are_not_shown_as_airtime(self):
+        status = {**parse_status(bytes(56), pubkey_prefix="abababababab"), "rx_airtime": 4 << 16 | 3}
+
+        class Commands:
+            async def req_status_sync(self, contact, timeout=0, min_timeout=0):
+                return status
+
+        async def connected(key):
+            return SimpleNamespace(commands=Commands(), contacts={"ab" * 32: {"type": 3}, "cd" * 32: {"type": 2}})
+
+        def request(contact):
+            return asyncio.run(bridge.execute(("meshcore", "usb", "COM4"), "req_status_sync", {"contact": contact}))["data"]
+
+        with mock.patch.object(bridge, "connect", connected):
+            room, repeater = request("AB" * 32), request("cd" * 32)
+        self.assertEqual((room["total_posts"], room["post_deliveries"]), (3, 4))
+        self.assertNotIn("rx_airtime", room)
+        self.assertEqual(repeater, status)
+
     def test_remote_replies_come_back_as_events(self):
         status = parse_status(bytes(56), pubkey_prefix="abababababab")
         readings = [{"channel": 1, "type": "voltage", "value": 4.1}]

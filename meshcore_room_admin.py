@@ -85,15 +85,18 @@ def _is_number(value):
     return type(value) is int or (type(value) is float and isfinite(value))
 
 
+def room_post_counters(value):
+    """A room's status frame holds two uint16 post counters where a repeater's holds its receive airtime."""
+    if type(value) is not int or not 0 <= value <= 0xffffffff:
+        return {}
+    return {"total_posts": value & 0xffff, "post_deliveries": value >> 16}
+
+
 def _room_status(payload):
     if payload is None:
         return None
     status = {public: payload[sdk] for sdk, public in STATUS_FIELDS.items() if _is_number(payload.get(sdk))}
-    counters = payload.get("rx_airtime")
-    if type(counters) is int and 0 <= counters <= 0xffffffff:
-        # The room status frame uses these two uint16 fields where repeaters send receive airtime.
-        status["total_posts"] = counters & 0xffff
-        status["post_deliveries"] = counters >> 16
+    status.update(room_post_counters(payload.get("rx_airtime")))
     return status or None
 
 
